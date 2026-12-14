@@ -12,7 +12,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { AppSettings, SessionInfo, SystemInfo } from '../types';
+import type { AppSettings, AuthProvidersInfo, SessionInfo, SystemInfo } from '../types';
 import { useTheme } from '../contexts/ThemeContext';
 import { useI18n } from '../i18n';
 import { useToast } from '../contexts/ToastContext';
@@ -79,7 +79,9 @@ export function SettingsPage() {
     defaultChecksum: false,
     defaultIgnoreExisting: false,
     maxConcurrentJobs: 2,
+    disablePasswordLogin: false,
   });
+  const [authProviders, setAuthProviders] = useState<AuthProvidersInfo | null>(null);
   const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [saving, setSaving] = useState(false);
@@ -91,14 +93,16 @@ export function SettingsPage() {
 
   const loadAll = async () => {
     try {
-      const [setRes, sysRes, sessRes] = await Promise.all([
+      const [setRes, sysRes, sessRes, provRes] = await Promise.all([
         api.getSettings(),
         api.getSystemInfo(),
         api.listSessions(),
+        api.getAuthProviders(),
       ]);
       setSettings(setRes.settings);
       setSystemInfo(sysRes);
       setSessions(sessRes.sessions);
+      setAuthProviders(provRes);
     } catch {
       // ignore
     }
@@ -107,6 +111,26 @@ export function SettingsPage() {
   useEffect(() => {
     void loadAll();
   }, []);
+
+  const handleToggleDisablePassword = async (disable: boolean) => {
+    try {
+      const res = await api.updateSettings({ disablePasswordLogin: disable });
+      setSettings(res.settings);
+      const provRes = await api.getAuthProviders();
+      setAuthProviders(provRes);
+      toast({
+        title: disable
+          ? `Login por senha desativado (somente ${provRes.oidc.name}).`
+          : 'Login por usuário e senha reativado.',
+        variant: 'success',
+      });
+    } catch (err) {
+      toast({
+        title: err instanceof Error ? err.message : 'Erro ao atualizar configuração de login.',
+        variant: 'error',
+      });
+    }
+  };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -377,54 +401,89 @@ export function SettingsPage() {
 
       {/* Account Security */}
       <Card className="p-5 space-y-5">
-        <div className="flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-          <Shield className="h-3.5 w-3.5" />
-          {t.settings.security}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <Shield className="h-3.5 w-3.5" />
+            {t.settings.security}
+          </div>
+          {authProviders?.oidc.enabled ? (
+            <Badge variant="green">
+              <StatusDot state="ok" />
+              SSO Ativo: {authProviders.oidc.name}
+            </Badge>
+          ) : (
+            <Badge variant="neutral">SSO / OIDC não configurado</Badge>
+          )}
         </div>
 
-        <form onSubmit={handleChangePassword} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              {t.settings.currentPassword}
-            </label>
-            <Input
-              type="password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              required
+        {/* SSO / Pocket ID Password Login Control */}
+        <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 space-y-2">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-semibold text-[var(--text-primary)]">
+                Desativar login por usuário e senha (somente {authProviders?.oidc.name || 'SSO'})
+              </div>
+              <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                {authProviders?.oidc.enabled
+                  ? authProviders.passwordLockedByEnv
+                    ? 'Bloqueado via variável de ambiente OIDC_DISABLE_PASSWORD_LOGIN=true.'
+                    : `Quando ativado, o formulário local é ocultado e a API /api/auth/login recusa senhas — apenas ${authProviders.oidc.name} funciona.`
+                  : 'Configure OIDC_ISSUER_URL e OIDC_CLIENT_ID no .env/docker-compose.yml para habilitar esta opção.'}
+              </p>
+            </div>
+            <Switch
+              checked={Boolean(authProviders?.oidc.enabled && !authProviders.passwordEnabled)}
+              disabled={!authProviders?.oidc.enabled || Boolean(authProviders?.passwordLockedByEnv)}
+              onChange={(checked) => void handleToggleDisablePassword(checked)}
             />
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              {t.settings.newPassword}
-            </label>
-            <Input
-              type="password"
-              minLength={8}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              required
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-              {t.settings.confirmPassword}
-            </label>
-            <Input
-              type="password"
-              minLength={8}
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              required
-            />
-          </div>
-          <div className="sm:col-span-3 flex justify-end">
-            <Button type="submit" variant="outline" size="sm" loading={changingPass}>
-              <KeyRound className="h-3.5 w-3.5" />
-              {t.settings.changePassword}
-            </Button>
-          </div>
-        </form>
+        </div>
+
+        {authProviders?.passwordEnabled !== false && (
+          <form onSubmit={handleChangePassword} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                {t.settings.currentPassword}
+              </label>
+              <Input
+                type="password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                required
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                {t.settings.newPassword}
+              </label>
+              <Input
+                type="password"
+                minLength={8}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                required
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                {t.settings.confirmPassword}
+              </label>
+              <Input
+                type="password"
+                minLength={8}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                required
+              />
+            </div>
+            <div className="sm:col-span-3 flex justify-end">
+              <Button type="submit" variant="outline" size="sm" loading={changingPass}>
+                <KeyRound className="h-3.5 w-3.5" />
+                {t.settings.changePassword}
+              </Button>
+            </div>
+          </form>
+        )}
 
         <div className="border-t border-[var(--border-subtle)] pt-4">
           <div className="mb-3 flex items-center justify-between">

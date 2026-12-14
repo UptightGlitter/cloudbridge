@@ -45,9 +45,9 @@ export function ExplorerPage({ initialRemote, onGoToTransfer, onGoToQueue }: Exp
   }, [initialRemote]);
 
   return (
-    <div className="mx-auto flex h-[calc(100vh-5.5rem)] max-w-7xl flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+    <div className="mx-auto flex h-[calc(100dvh-5.25rem)] max-w-7xl flex-col gap-2.5 sm:gap-3">
+      <div className="flex items-center justify-between gap-2">
+        <h1 className="truncate text-lg font-semibold tracking-tight text-[var(--text-primary)] sm:text-xl">
           {t.explorer.title}
         </h1>
         <Button
@@ -55,9 +55,11 @@ export function ExplorerPage({ initialRemote, onGoToTransfer, onGoToQueue }: Exp
           variant="outline"
           disabled={!remote}
           onClick={() => onGoToTransfer(remote, path)}
+          className="shrink-0"
         >
           <ArrowLeftRight className="h-3.5 w-3.5" />
-          Abrir em Dois Painéis
+          <span className="hidden sm:inline">Abrir em Dois Painéis</span>
+          <span className="sm:hidden">Transferir</span>
         </Button>
       </div>
 

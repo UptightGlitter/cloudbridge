@@ -48,6 +48,7 @@ export interface TransferJob {
   rcloneGroup: string | null;
   progress: number;
   speed: number;
+  avgSpeed: number;
   eta: number | null;
   bytesTransferred: number;
   bytesTotal: number;
@@ -109,6 +110,7 @@ interface JobRow {
   rclone_group: string | null;
   progress: number;
   speed: number;
+  avg_speed: number | null;
   eta: number | null;
   bytes_transferred: number;
   bytes_total: number;
@@ -123,7 +125,35 @@ interface JobRow {
   finished_at: string | null;
 }
 
+function computeAvgSpeed(
+  bytesTransferred: number,
+  startedAt: string | null,
+  endIso: string | null,
+  fallbackSpeed = 0
+): number {
+  if (bytesTransferred > 0 && startedAt) {
+    const startMs = Date.parse(startedAt);
+    const endMs = endIso ? Date.parse(endIso) : Date.now();
+    if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs > startMs) {
+      const elapsedSec = Math.max(0.5, (endMs - startMs) / 1000);
+      return bytesTransferred / elapsedSec;
+    }
+  }
+  return fallbackSpeed > 0 ? fallbackSpeed : 0;
+}
+
 function rowToJob(row: JobRow): TransferJob {
+  const storedAvg = typeof row.avg_speed === 'number' && row.avg_speed > 0 ? row.avg_speed : 0;
+  const computedAvg =
+    storedAvg > 0
+      ? storedAvg
+      : computeAvgSpeed(
+          row.bytes_transferred,
+          row.started_at,
+          row.finished_at ?? (row.status === 'running' ? new Date().toISOString() : null),
+          row.speed
+        );
+
   return {
     id: row.id,
     mode: row.mode as TransferMode,
@@ -138,6 +168,7 @@ function rowToJob(row: JobRow): TransferJob {
     rcloneGroup: row.rclone_group,
     progress: row.progress,
     speed: row.speed,
+    avgSpeed: computedAvg,
     eta: row.eta,
     bytesTransferred: row.bytes_transferred,
     bytesTotal: row.bytes_total,
@@ -360,11 +391,12 @@ class JobManager {
     }
 
     const nowIso = new Date().toISOString();
+    const finalAvgSpeed = computeAvgSpeed(job.bytesTransferred, job.startedAt, nowIso, job.avgSpeed || job.speed);
     db.prepare(
       `UPDATE jobs
-       SET status = 'canceled', finished_at = ?, speed = 0, eta = NULL, current_files_json = '[]'
+       SET status = 'canceled', finished_at = ?, speed = 0, avg_speed = ?, eta = NULL, current_files_json = '[]'
        WHERE id = ?`
-    ).run(nowIso, id);
+    ).run(nowIso, finalAvgSpeed, id);
 
     this.activeRunners.delete(id);
     const updated = this.getJob(id)!;
@@ -528,18 +560,24 @@ class JobManager {
       await this.syncStatsForJob(job.id, group);
       const latest = this.getJob(job.id)!;
       const finishedAt = new Date().toISOString();
+      const finalAvgSpeed = computeAvgSpeed(
+        latest.bytesTransferred,
+        latest.startedAt ?? startedAt,
+        finishedAt,
+        latest.avgSpeed || latest.speed
+      );
 
       if (latest.errorsCount > 0 && latest.errorLog) {
         db.prepare(
-          `UPDATE jobs SET status = 'failed', finished_at = ?, speed = 0, eta = NULL, current_files_json = '[]' WHERE id = ?`
-        ).run(finishedAt, job.id);
+          `UPDATE jobs SET status = 'failed', finished_at = ?, speed = 0, avg_speed = ?, eta = NULL, current_files_json = '[]' WHERE id = ?`
+        ).run(finishedAt, finalAvgSpeed, job.id);
         const failedJob = this.getJob(job.id)!;
         this.emit({ type: 'job:failed', data: failedJob });
         this.notifyDone(failedJob);
       } else {
         db.prepare(
-          `UPDATE jobs SET status = 'completed', progress = 100, finished_at = ?, speed = 0, eta = 0, current_files_json = '[]' WHERE id = ?`
-        ).run(finishedAt, job.id);
+          `UPDATE jobs SET status = 'completed', progress = 100, finished_at = ?, speed = 0, avg_speed = ?, eta = 0, current_files_json = '[]' WHERE id = ?`
+        ).run(finishedAt, finalAvgSpeed, job.id);
         const completedJob = this.getJob(job.id)!;
         this.emit({ type: 'job:completed', data: completedJob });
         this.notifyDone(completedJob);
@@ -548,6 +586,13 @@ class JobManager {
       if (runnerState.canceled) return;
       const msg = sanitizeErrorString(err instanceof Error ? err.message : String(err));
       const finishedAt = new Date().toISOString();
+      const latest = this.getJob(job.id);
+      const finalAvgSpeed = computeAvgSpeed(
+        latest?.bytesTransferred ?? 0,
+        latest?.startedAt ?? startedAt,
+        finishedAt,
+        latest?.avgSpeed || latest?.speed || 0
+      );
       db.prepare(
         `UPDATE jobs
          SET status = 'failed',
@@ -555,10 +600,11 @@ class JobManager {
              error_log = CASE WHEN error_log = '' THEN ? ELSE error_log || '\n' || ? END,
              finished_at = ?,
              speed = 0,
+             avg_speed = ?,
              eta = NULL,
              current_files_json = '[]'
          WHERE id = ?`
-      ).run(msg, msg, finishedAt, job.id);
+      ).run(msg, msg, finishedAt, finalAvgSpeed, job.id);
       const failedJob = this.getJob(job.id)!;
       this.emit({ type: 'job:failed', data: failedJob });
       this.notifyDone(failedJob);
@@ -615,11 +661,19 @@ class JobManager {
       }));
 
       const lastErr = stats.lastError ? sanitizeErrorString(stats.lastError) : '';
+      const existing = this.getJob(jobId);
+      const liveAvgSpeed = computeAvgSpeed(
+        bytesTransferred,
+        existing?.startedAt ?? null,
+        new Date().toISOString(),
+        stats.speed ?? 0
+      );
 
       db.prepare(
         `UPDATE jobs
          SET progress = ?,
              speed = ?,
+             avg_speed = ?,
              eta = ?,
              bytes_transferred = ?,
              bytes_total = ?,
@@ -636,6 +690,7 @@ class JobManager {
       ).run(
         progress,
         stats.speed ?? 0,
+        liveAvgSpeed,
         stats.eta ?? null,
         bytesTransferred,
         bytesTotal,

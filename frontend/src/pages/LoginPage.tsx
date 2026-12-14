@@ -1,8 +1,22 @@
-import React, { useState } from 'react';
-import { Lock, User, Sun, Moon, Globe, AlertCircle, ArrowLeftRight, Shield, Zap, Layers } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Lock,
+  User,
+  Sun,
+  Moon,
+  Globe,
+  AlertCircle,
+  ArrowLeftRight,
+  Shield,
+  Zap,
+  Layers,
+  KeyRound,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useI18n } from '../i18n';
+import { api } from '../lib/api';
+import type { AuthProvidersInfo } from '../types';
 import { Button, Input } from '../components/ui';
 
 export function LoginPage() {
@@ -13,6 +27,29 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [providers, setProviders] = useState<AuthProvidersInfo>({
+    passwordEnabled: true,
+    oidc: { enabled: false, name: 'Pocket ID', loginUrl: '/api/auth/oidc/login' },
+  });
+
+  useEffect(() => {
+    // Capture SSO redirect errors if present and clean URL
+    const params = new URLSearchParams(window.location.search);
+    const ssoError = params.get('sso_error');
+    if (ssoError) {
+      setError(ssoError);
+      params.delete('sso_error');
+      const nextUrl = params.toString()
+        ? `${window.location.pathname}?${params.toString()}`
+        : window.location.pathname;
+      window.history.replaceState({}, '', nextUrl);
+    }
+
+    api
+      .getAuthProviders()
+      .then((info) => setProviders(info))
+      .catch(() => undefined);
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -73,7 +110,7 @@ export function LoginPage() {
               <Shield className="mb-2 h-4 w-4 text-[var(--signal-warn)]" />
               <div className="font-mono text-xs font-semibold text-[var(--text-primary)]">Zero Exposição</div>
               <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                rclone isolado em rede interna, sessões seguras e logs redatados.
+                rclone isolado em rede interna, SSO/OIDC e logs redatados.
               </p>
             </div>
           </div>
@@ -121,55 +158,86 @@ export function LoginPage() {
             <p className="mt-1 text-xs text-[var(--text-secondary)]">{t.login.subtitle}</p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {error && (
-              <div className="flex items-start gap-2 rounded-md border border-red-500/30 bg-[var(--signal-danger-bg)] px-3 py-2.5 text-xs text-[var(--signal-danger)]">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
-                {t.login.username}
-              </label>
-              <div className="relative">
-                <User className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--text-muted)]" />
-                <Input
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  autoComplete="username"
-                  required
-                  className="pl-9"
-                />
-              </div>
+          {error && (
+            <div className="flex items-start gap-2 rounded-md border border-red-500/30 bg-[var(--signal-danger-bg)] px-3 py-2.5 text-xs text-[var(--signal-danger)]">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{error}</span>
             </div>
+          )}
 
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
-                {t.login.password}
-              </label>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--text-muted)]" />
-                <Input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="current-password"
-                  required
-                  className="pl-9"
-                />
-              </div>
+          {providers.oidc.enabled && (
+            <div className="space-y-4">
+              <a
+                href={providers.oidc.loginUrl}
+                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-[var(--accent-ink)] px-4 text-sm font-medium text-[var(--accent-ink-fg)] transition-colors hover:bg-[var(--accent-ink-hover)]"
+              >
+                <KeyRound className="h-4 w-4" />
+                Entrar com {providers.oidc.name}
+              </a>
+
+              {providers.passwordEnabled && (
+                <div className="relative flex items-center py-1">
+                  <div className="flex-1 border-t border-[var(--border-subtle)]" />
+                  <span className="px-3 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                    ou login local
+                  </span>
+                  <div className="flex-1 border-t border-[var(--border-subtle)]" />
+                </div>
+              )}
             </div>
+          )}
 
-            <Button type="submit" loading={loading} className="w-full h-9">
-              {loading ? t.login.signingIn : t.login.submit}
-            </Button>
-          </form>
+          {providers.passwordEnabled && (
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                  {t.login.username}
+                </label>
+                <div className="relative">
+                  <User className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--text-muted)]" />
+                  <Input
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    autoComplete="username"
+                    required
+                    className="pl-9"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                  {t.login.password}
+                </label>
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--text-muted)]" />
+                  <Input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="current-password"
+                    required
+                    className="pl-9"
+                  />
+                </div>
+              </div>
+
+              <Button
+                type="submit"
+                variant={providers.oidc.enabled ? 'outline' : 'primary'}
+                loading={loading}
+                className="h-9 w-full"
+              >
+                {loading ? t.login.signingIn : t.login.submit}
+              </Button>
+            </form>
+          )}
         </div>
 
         <div className="text-center font-mono text-[11px] text-[var(--text-muted)] lg:text-right">
-          Protegido com scrypt + bloqueio anti-força bruta
+          {providers.oidc.enabled
+            ? `SSO OIDC (PKCE + JWKS) • ${providers.oidc.name}`
+            : 'Protegido com scrypt + bloqueio anti-força bruta'}
         </div>
       </div>
     </div>

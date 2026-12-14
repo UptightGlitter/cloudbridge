@@ -49,6 +49,7 @@ export function TransferPage({
   const [rightSelected, setRightSelected] = useState<FileItem[]>([]);
 
   const [speedMode, setSpeedMode] = useState<SpeedMode>('turbo');
+  const [mobilePane, setMobilePane] = useState<'left' | 'right'>('left');
   const [refreshTick, setRefreshTick] = useState(0);
   const [wizardOpen, setWizardOpen] = useState(false);
 
@@ -143,31 +144,84 @@ export function TransferPage({
     setRightSelected([]);
   };
 
+  const activeMobileSelected = mobilePane === 'left' ? leftSelected : rightSelected;
+  const activeMobileSrcRemote = mobilePane === 'left' ? leftRemote : rightRemote;
+  const activeMobileSrcPath = mobilePane === 'left' ? leftPath : rightPath;
+  const activeMobileDstRemote = mobilePane === 'left' ? rightRemote : leftRemote;
+  const activeMobileDstPath = mobilePane === 'left' ? rightPath : leftPath;
+
   return (
-    <div className="mx-auto flex h-[calc(100vh-5.5rem)] max-w-[1680px] flex-col gap-3">
+    <div className="mx-auto flex h-[calc(100dvh-5.25rem)] max-w-[1680px] flex-col gap-2.5 sm:gap-3">
       {/* Header */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h1 className="truncate text-lg font-semibold tracking-tight text-[var(--text-primary)] sm:text-xl">
             {t.transfer.title}
           </h1>
-          <p className="text-xs text-[var(--text-secondary)]">{t.transfer.subtitle}</p>
+          <p className="hidden text-xs text-[var(--text-secondary)] sm:block">{t.transfer.subtitle}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={handleSwapPanes}>
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <Button variant="outline" size="sm" onClick={handleSwapPanes} title={t.transfer.swapPanes}>
             <ArrowLeftRight className="h-3.5 w-3.5" />
-            {t.transfer.swapPanes}
+            <span className="hidden sm:inline">{t.transfer.swapPanes}</span>
           </Button>
           <Button size="sm" onClick={() => setWizardOpen(true)}>
             <Wand2 className="h-3.5 w-3.5" />
-            {t.transfer.wizardBtn}
+            <span className="hidden sm:inline">{t.transfer.wizardBtn}</span>
+            <span className="sm:hidden">Assistente</span>
           </Button>
         </div>
       </div>
 
+      {/* Mobile Pane Switcher (< lg): gives full height to active pane instead of crushing two panes */}
+      <div className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 lg:hidden">
+        <button
+          type="button"
+          onClick={() => setMobilePane('left')}
+          className={cn(
+            'flex items-center justify-between gap-1.5 rounded-md px-2.5 py-2 text-left text-xs transition-colors cursor-pointer',
+            mobilePane === 'left'
+              ? 'bg-[var(--accent-ink)] text-[var(--accent-ink-fg)] font-semibold'
+              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+          )}
+        >
+          <span className="min-w-0 truncate">
+            <span className="block font-mono text-[9px] uppercase opacity-70">Origem (A)</span>
+            <span className="truncate">{leftRemote || 'Selecionar'}</span>
+          </span>
+          {leftSelected.length > 0 && (
+            <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-400">
+              {leftSelected.length}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMobilePane('right')}
+          className={cn(
+            'flex items-center justify-between gap-1.5 rounded-md px-2.5 py-2 text-left text-xs transition-colors cursor-pointer',
+            mobilePane === 'right'
+              ? 'bg-[var(--accent-ink)] text-[var(--accent-ink-fg)] font-semibold'
+              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+          )}
+        >
+          <span className="min-w-0 truncate">
+            <span className="block font-mono text-[9px] uppercase opacity-70">Destino (B)</span>
+            <span className="truncate">{rightRemote || 'Selecionar'}</span>
+          </span>
+          {rightSelected.length > 0 && (
+            <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-400">
+              {rightSelected.length}
+            </span>
+          )}
+        </button>
+      </div>
+
       {/* Transfer Bridge & Speed Profile Bar */}
-      <div className="cb-surface flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="cb-surface flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-2 sm:px-3">
+        {/* Desktop 4-direction buttons */}
+        <div className="hidden flex-wrap items-center gap-1.5 lg:flex">
           <Button
             size="xs"
             disabled={!leftRemote || !rightRemote || leftSelected.length === 0}
@@ -206,7 +260,7 @@ export function TransferPage({
             {t.transfer.moveRight}
           </Button>
 
-          <div className="mx-1 hidden h-4 w-px bg-[var(--border-subtle)] sm:block" />
+          <div className="mx-1 h-4 w-px bg-[var(--border-subtle)]" />
 
           <Button
             size="xs"
@@ -246,6 +300,47 @@ export function TransferPage({
           </Button>
         </div>
 
+        {/* Mobile adaptive action buttons (shows active direction cleanly) */}
+        <div className="flex flex-1 items-center gap-1.5 lg:hidden">
+          <Button
+            size="xs"
+            disabled={!activeMobileSrcRemote || !activeMobileDstRemote || activeMobileSelected.length === 0}
+            onClick={() =>
+              void enqueueQuickTransfer(
+                'copy',
+                activeMobileSrcRemote,
+                activeMobileSrcPath,
+                activeMobileDstRemote,
+                activeMobileDstPath,
+                activeMobileSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
+              )
+            }
+          >
+            <Copy className="h-3.5 w-3.5" />
+            Copiar{activeMobileSelected.length > 0 ? ` (${activeMobileSelected.length})` : ''} →{' '}
+            {activeMobileDstRemote || 'B'}
+          </Button>
+
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!activeMobileSrcRemote || !activeMobileDstRemote || activeMobileSelected.length === 0}
+            onClick={() =>
+              void enqueueQuickTransfer(
+                'move',
+                activeMobileSrcRemote,
+                activeMobileSrcPath,
+                activeMobileDstRemote,
+                activeMobileDstPath,
+                activeMobileSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
+              )
+            }
+          >
+            <MoveRight className="h-3.5 w-3.5" />
+            Mover
+          </Button>
+        </div>
+
         {/* Speed Profile Segmented Switch */}
         <div className="flex items-center gap-2">
           <span className="hidden items-center gap-1 font-mono text-[10px] uppercase text-[var(--text-muted)] md:inline-flex">
@@ -255,10 +350,10 @@ export function TransferPage({
           <div className="flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px]">
             {(
               [
-                { id: 'safe', label: 'Seguro 4x' },
-                { id: 'balanced', label: 'Padrão 8x' },
-                { id: 'turbo', label: 'Turbo 16x' },
-              ] as Array<{ id: SpeedMode; label: string }>
+                { id: 'safe', label: 'Seguro 4x', short: '4x' },
+                { id: 'balanced', label: 'Padrão 8x', short: '8x' },
+                { id: 'turbo', label: 'Turbo 16x', short: '16x' },
+              ] as Array<{ id: SpeedMode; label: string; short: string }>
             ).map((opt) => (
               <button
                 key={opt.id}
@@ -271,42 +366,47 @@ export function TransferPage({
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                 )}
               >
-                {opt.label}
+                <span className="hidden sm:inline">{opt.label}</span>
+                <span className="sm:hidden">{opt.short}</span>
               </button>
             ))}
           </div>
         </div>
       </div>
 
-      {/* Side-by-side Dual Panes */}
+      {/* Side-by-side Dual Panes (desktop) / Tabbed full-height pane (mobile) */}
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-2">
-        <FilePane
-          paneId="dual-left"
-          compact
-          remotes={remotes}
-          remote={leftRemote}
-          path={leftPath}
-          onRemoteChange={setLeftRemote}
-          onPathChange={setLeftPath}
-          selectedItems={leftSelected}
-          onSelectionChange={setLeftSelected}
-          refreshSignal={refreshTick}
-          onDropFromOtherPane={handleDropBetweenPanes}
-        />
+        <div className={cn('min-h-0 h-full', mobilePane !== 'left' && 'hidden lg:block')}>
+          <FilePane
+            paneId="dual-left"
+            compact
+            remotes={remotes}
+            remote={leftRemote}
+            path={leftPath}
+            onRemoteChange={setLeftRemote}
+            onPathChange={setLeftPath}
+            selectedItems={leftSelected}
+            onSelectionChange={setLeftSelected}
+            refreshSignal={refreshTick}
+            onDropFromOtherPane={handleDropBetweenPanes}
+          />
+        </div>
 
-        <FilePane
-          paneId="dual-right"
-          compact
-          remotes={remotes}
-          remote={rightRemote}
-          path={rightPath}
-          onRemoteChange={setRightRemote}
-          onPathChange={setRightPath}
-          selectedItems={rightSelected}
-          onSelectionChange={setRightSelected}
-          refreshSignal={refreshTick}
-          onDropFromOtherPane={handleDropBetweenPanes}
-        />
+        <div className={cn('min-h-0 h-full', mobilePane !== 'right' && 'hidden lg:block')}>
+          <FilePane
+            paneId="dual-right"
+            compact
+            remotes={remotes}
+            remote={rightRemote}
+            path={rightPath}
+            onRemoteChange={setRightRemote}
+            onPathChange={setRightPath}
+            selectedItems={rightSelected}
+            onSelectionChange={setRightSelected}
+            refreshSignal={refreshTick}
+            onDropFromOtherPane={handleDropBetweenPanes}
+          />
+        </div>
       </div>
 
       {/* Drag & Drop Action Modal */}

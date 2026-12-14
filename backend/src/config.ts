@@ -24,6 +24,20 @@ const envSchema = z.object({
   MAX_CONCURRENT_JOBS: z.coerce.number().int().min(1).max(10).default(2),
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
   CORS_ORIGIN: z.string().optional(),
+  // Optional OIDC / SSO (Pocket ID, Authentik, Authelia, Keycloak, etc.)
+  OIDC_ISSUER_URL: z.string().optional().default(''),
+  OIDC_CLIENT_ID: z.string().optional().default(''),
+  OIDC_CLIENT_SECRET: z.string().optional().default(''),
+  OIDC_CALLBACK_URL: z.string().optional().default(''),
+  OIDC_PROVIDER_NAME: z.string().optional().default('Pocket ID'),
+  OIDC_SCOPES: z.string().optional().default('openid profile email'),
+  OIDC_ALLOWED_USERS: z.string().optional().default(''),
+  OIDC_ALLOWED_GROUPS: z.string().optional().default(''),
+  OIDC_DISABLE_PASSWORD_LOGIN: z
+    .string()
+    .optional()
+    .default('false')
+    .transform((v) => v === 'true' || v === '1'),
 });
 
 const parsed = envSchema.parse(process.env);
@@ -53,6 +67,17 @@ function loadOrCreateSessionSecret(): string {
   return generated;
 }
 
+function parseCsvList(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+const oidcIssuerUrl = parsed.OIDC_ISSUER_URL.trim().replace(/\/+$/, '');
+const oidcClientId = parsed.OIDC_CLIENT_ID.trim();
+const oidcEnabled = Boolean(oidcIssuerUrl && oidcClientId);
+
 export const config = {
   port: parsed.PORT,
   host: parsed.HOST,
@@ -72,4 +97,16 @@ export const config = {
   maxConcurrentJobs: parsed.MAX_CONCURRENT_JOBS,
   sessionTtlMs: parsed.SESSION_TTL_HOURS * 60 * 60 * 1000,
   corsOrigin: parsed.CORS_ORIGIN,
+  oidc: {
+    enabled: oidcEnabled,
+    issuerUrl: oidcIssuerUrl,
+    clientId: oidcClientId,
+    clientSecret: parsed.OIDC_CLIENT_SECRET.trim(),
+    callbackUrl: parsed.OIDC_CALLBACK_URL.trim(),
+    providerName: parsed.OIDC_PROVIDER_NAME.trim() || 'SSO',
+    scopes: parsed.OIDC_SCOPES.trim() || 'openid profile email',
+    allowedUsers: parseCsvList(parsed.OIDC_ALLOWED_USERS),
+    allowedGroups: parseCsvList(parsed.OIDC_ALLOWED_GROUPS),
+    disablePasswordLogin: oidcEnabled && parsed.OIDC_DISABLE_PASSWORD_LOGIN,
+  },
 } as const;

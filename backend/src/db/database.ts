@@ -56,6 +56,7 @@ export function initDatabase(): void {
       rclone_group TEXT,
       progress REAL NOT NULL DEFAULT 0,
       speed REAL NOT NULL DEFAULT 0,
+      avg_speed REAL NOT NULL DEFAULT 0,
       eta INTEGER,
       bytes_transferred INTEGER NOT NULL DEFAULT 0,
       bytes_total INTEGER NOT NULL DEFAULT 0,
@@ -115,6 +116,12 @@ export function initDatabase(): void {
     );
   `);
 
+  // Safe schema migrations for existing databases
+  const jobCols = db.prepare(`PRAGMA table_info(jobs)`).all() as Array<{ name: string }>;
+  if (!jobCols.some((c) => c.name === 'avg_speed')) {
+    db.exec(`ALTER TABLE jobs ADD COLUMN avg_speed REAL NOT NULL DEFAULT 0`);
+  }
+
   // Seed default admin user if no users exist yet
   const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get() as { count: number };
   if (userCount.count === 0) {
@@ -135,6 +142,7 @@ export function initDatabase(): void {
     defaultChecksum: false,
     defaultIgnoreExisting: false,
     maxConcurrentJobs: config.maxConcurrentJobs,
+    disablePasswordLogin: false,
   };
 
   const insertSetting = db.prepare(
@@ -169,6 +177,7 @@ export interface AppSettings {
   defaultChecksum: boolean;
   defaultIgnoreExisting: boolean;
   maxConcurrentJobs: number;
+  disablePasswordLogin: boolean;
 }
 
 export function getSettings(): AppSettings {
@@ -196,6 +205,7 @@ export function getSettings(): AppSettings {
     defaultChecksum: Boolean(map.defaultChecksum),
     defaultIgnoreExisting: Boolean(map.defaultIgnoreExisting),
     maxConcurrentJobs: Number(map.maxConcurrentJobs) || config.maxConcurrentJobs,
+    disablePasswordLogin: Boolean(map.disablePasswordLogin),
   };
 }
 

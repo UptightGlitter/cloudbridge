@@ -17,6 +17,7 @@ const updateSettingsSchema = z.object({
   defaultChecksum: z.boolean().optional(),
   defaultIgnoreExisting: z.boolean().optional(),
   maxConcurrentJobs: z.coerce.number().int().min(1).max(10).optional(),
+  disablePasswordLogin: z.boolean().optional(),
 });
 
 export async function settingsRoutes(app: FastifyInstance): Promise<void> {
@@ -57,6 +58,13 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({
         error: parsed.error.issues[0]?.message || 'Configurações inválidas.',
         code: 'VALIDATION_ERROR',
+      });
+    }
+    if (parsed.data.disablePasswordLogin && !config.oidc.enabled) {
+      return reply.code(400).send({
+        error:
+          'Configure o SSO/OIDC (OIDC_ISSUER_URL e OIDC_CLIENT_ID) antes de desativar o login por usuário e senha.',
+        code: 'OIDC_REQUIRED',
       });
     }
     const settings = updateSettings(parsed.data);

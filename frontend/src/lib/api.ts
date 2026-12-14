@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  AuthProvidersInfo,
   AuthUser,
   DryRunResult,
   FileItem,
@@ -74,6 +75,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   // Auth
+  getAuthProviders: () => request<AuthProvidersInfo>('/api/auth/providers'),
   me: () => request<{ user: AuthUser; usingDefaultPassword: boolean }>('/api/auth/me'),
   login: (username: string, password: string) =>
     request<{ user: AuthUser; expiresAt: string; usingDefaultPassword: boolean }>('/api/auth/login', {

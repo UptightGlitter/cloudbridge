@@ -40,6 +40,36 @@ export function formatDateTime(iso?: string | null, locale = 'pt-BR'): string {
   }).format(date);
 }
 
+export function formatDateTimeWithSeconds(iso?: string | null, locale = 'pt-BR'): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return new Intl.DateTimeFormat(locale, {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).format(date);
+}
+
+export function formatDuration(startedAt?: string | null, finishedAt?: string | null): string {
+  if (!startedAt) return '—';
+  const startMs = Date.parse(startedAt);
+  if (Number.isNaN(startMs)) return '—';
+  const endMs = finishedAt ? Date.parse(finishedAt) : Date.now();
+  if (Number.isNaN(endMs) || endMs < startMs) return '—';
+  const totalSec = Math.max(0, Math.round((endMs - startMs) / 1000));
+  if (totalSec === 0) return '< 1s';
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
 export function formatRemotePath(remote: string, path: string): string {
   const clean = path.replace(/^\/+|\/+$/g, '');
   return clean ? `${remote}:/${clean}` : `${remote}:/`;

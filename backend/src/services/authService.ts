@@ -90,13 +90,23 @@ export function login(
     .prepare('SELECT id, username, password_hash FROM users WHERE username = ?')
     .get(username.trim()) as { id: number; username: string; password_hash: string } | undefined;
 
-  if (!userRow || !verifyPassword(password, userRow.password_hash)) {
+  if (
+    !userRow ||
+    userRow.password_hash.startsWith('!') ||
+    !verifyPassword(password, userRow.password_hash)
+  ) {
     recordFailedAttempt(meta.ip, username);
     throw new AppError('Usuário ou senha inválidos.', 401, 'INVALID_CREDENTIALS');
   }
 
   clearAttempts(meta.ip, username);
+  return createSessionForUser({ id: userRow.id, username: userRow.username }, meta);
+}
 
+function createSessionForUser(
+  user: AuthUser,
+  meta: { ip: string; userAgent?: string }
+): { token: string; user: AuthUser; sessionId: string; expiresAt: string } {
   const token = generateSessionToken();
   const tokenHash = hashToken(token);
   const sessionId = crypto.randomUUID();
@@ -106,14 +116,34 @@ export function login(
   db.prepare(
     `INSERT INTO sessions (id, token_hash, user_id, ip_address, user_agent, created_at, expires_at, last_seen_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(sessionId, tokenHash, userRow.id, meta.ip, meta.userAgent ?? null, nowIso, expiresAt, nowIso);
+  ).run(sessionId, tokenHash, user.id, meta.ip, meta.userAgent ?? null, nowIso, expiresAt, nowIso);
 
   return {
     token,
     sessionId,
     expiresAt,
-    user: { id: userRow.id, username: userRow.username },
+    user,
   };
+}
+
+export function loginWithOidcIdentity(
+  username: string,
+  meta: { ip: string; userAgent?: string }
+): { token: string; user: AuthUser; sessionId: string; expiresAt: string } {
+  const cleanUsername = username.trim().slice(0, 120) || 'sso-user';
+  let userRow = db
+    .prepare('SELECT id, username FROM users WHERE username = ?')
+    .get(cleanUsername) as { id: number; username: string } | undefined;
+
+  if (!userRow) {
+    // Provision an SSO-only account (the leading "!" prevents local password verification)
+    const info = db
+      .prepare(`INSERT INTO users (username, password_hash) VALUES (?, '!oidc-only!')`)
+      .run(cleanUsername);
+    userRow = { id: Number(info.lastInsertRowid), username: cleanUsername };
+  }
+
+  return createSessionForUser(userRow, meta);
 }
 
 export function validateSession(token: string): { user: AuthUser; sessionId: string } | null {

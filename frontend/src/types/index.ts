@@ -3,6 +3,16 @@ export interface AuthUser {
   username: string;
 }
 
+export interface AuthProvidersInfo {
+  passwordEnabled: boolean;
+  passwordLockedByEnv?: boolean;
+  oidc: {
+    enabled: boolean;
+    name: string;
+    loginUrl: string;
+  };
+}
+
 export interface SessionInfo {
   id: string;
   ipAddress: string | null;
@@ -103,6 +113,7 @@ export interface TransferJob {
   rcloneGroup: string | null;
   progress: number;
   speed: number;
+  avgSpeed: number;
   eta: number | null;
   bytesTransferred: number;
   bytesTotal: number;
@@ -188,6 +199,7 @@ export interface AppSettings {
   defaultChecksum: boolean;
   defaultIgnoreExisting: boolean;
   maxConcurrentJobs: number;
+  disablePasswordLogin: boolean;
 }
 
 export interface SystemInfo {

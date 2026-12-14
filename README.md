@@ -160,6 +160,33 @@ O CloudBridge já suporta cabeçalhos de proxy reverso (`TRUST_PROXY=true`) e co
 
 ---
 
+## SSO com Pocket ID (OIDC)
+
+O CloudBridge suporta qualquer provedor OpenID Connect (PKCE S256 + validação JWKS), incluindo **Pocket ID**, Authentik, Authelia e Keycloak.
+
+1. No **Pocket ID**, crie um novo **OIDC Client**:
+   - **Name:** `CloudBridge`
+   - **Callback URL:** `https://seu-dominio/api/auth/oidc/callback`
+   - *(Opcional)* Ative **PKCE** (ou **Public Client**, caso não queira usar `OIDC_CLIENT_SECRET`).
+2. Copie o **Client ID** (e o **Client Secret**, se aplicável) para o seu `.env`:
+   ```env
+   OIDC_ISSUER_URL=https://id.seudominio.com
+   OIDC_CLIENT_ID=seu_client_id
+   OIDC_CLIENT_SECRET=seu_client_secret
+   OIDC_PROVIDER_NAME=Pocket ID
+   # Opcional: restringir quem pode entrar
+   # OIDC_ALLOWED_USERS=voce@email.com
+   # OIDC_ALLOWED_GROUPS=admins
+   # Opcional: desativar login por usuário e senha (somente Pocket ID)
+   OIDC_DISABLE_PASSWORD_LOGIN=false
+   ```
+3. Suba novamente com `docker compose up -d`.
+4. Depois de confirmar que o login via **Pocket ID** está funcionando, você pode desativar o login por usuário e senha de duas formas:
+   - Pela interface em **Configurações → Segurança → Desativar login por usuário e senha (somente Pocket ID)**, ou
+   - Definindo `OIDC_DISABLE_PASSWORD_LOGIN=true` no `.env` e rodando `docker compose up -d`.
+
+---
+
 ## Backup e Restauração do `rclone.conf` e do Banco de Dados
 
 Os dados ficam em volumes nomeados persistentes do Docker:

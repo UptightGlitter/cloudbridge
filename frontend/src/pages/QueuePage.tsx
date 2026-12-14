@@ -15,12 +15,23 @@ import {
   FileCheck2,
   Zap,
   TrendingUp,
+  Play,
+  Flag,
+  Timer,
 } from 'lucide-react';
 import { useEvents } from '../contexts/EventsContext';
 import { useI18n } from '../i18n';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
-import { formatBytes, formatDateTime, formatEta, formatRemotePath, formatSpeed } from '../lib/format';
+import {
+  formatBytes,
+  formatDateTime,
+  formatDateTimeWithSeconds,
+  formatDuration,
+  formatEta,
+  formatRemotePath,
+  formatSpeed,
+} from '../lib/format';
 import type { JobStatus, TransferJob } from '../types';
 import { Badge, Button, Card, ProgressBar, SpeedSparkline, StatusDot } from '../components/ui';
 import { cn } from '../lib/utils';
@@ -354,24 +365,33 @@ export function QueuePage() {
                 </div>
 
                 {/* Progress & Metrics */}
-                <div className="mt-3.5 space-y-2">
+                <div className="mt-3.5 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
                     <span className="font-semibold text-[var(--text-primary)] tabular-nums">
                       {job.progress.toFixed(1)}%
                     </span>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[var(--text-secondary)] tabular-nums">
-                      <span className="inline-flex items-center gap-1 text-[var(--text-primary)]">
-                        <Gauge className="h-3.5 w-3.5 text-[var(--signal-ok)]" />
-                        {formatSpeed(job.speed)}
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                        {formatEta(job.eta)}
-                      </span>
+                      {job.status === 'running' ? (
+                        <span className="inline-flex items-center gap-1 text-[var(--text-primary)]">
+                          <Zap className="h-3.5 w-3.5 text-[var(--signal-ok)]" />
+                          {formatSpeed(job.speed)}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[var(--text-primary)]">
+                          <Gauge className="h-3.5 w-3.5 text-[var(--signal-ok)]" />
+                          Média: {formatSpeed(job.avgSpeed)}
+                        </span>
+                      )}
+                      {job.status === 'running' && (
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                          ETA {formatEta(job.eta)}
+                        </span>
+                      )}
                       <span className="inline-flex items-center gap-1">
                         <FileCheck2 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                         {job.transfersDone}
-                        {job.transfersTotal > 0 ? `/${job.transfersTotal}` : ''}
+                        {job.transfersTotal > 0 ? `/${job.transfersTotal}` : ''} arq.
                       </span>
                       <span>
                         {formatBytes(job.bytesTransferred)}
@@ -381,6 +401,60 @@ export function QueuePage() {
                   </div>
 
                   <ProgressBar value={job.progress} color={barColor} />
+
+                  {/* Per-Job Timing & Average Throughput Strip */}
+                  <div className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-[var(--border-subtle)] bg-[var(--border-subtle)] sm:grid-cols-4">
+                    <div className="bg-[var(--bg-canvas)]/70 px-2.5 py-2">
+                      <div className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                        <Play className="h-2.5 w-2.5 text-[var(--signal-info)]" />
+                        Início
+                      </div>
+                      <div className="mt-0.5 truncate font-mono text-[11px] font-medium text-[var(--text-primary)] tabular-nums">
+                        {job.startedAt
+                          ? formatDateTimeWithSeconds(job.startedAt, language)
+                          : 'Aguardando'}
+                      </div>
+                    </div>
+
+                    <div className="bg-[var(--bg-canvas)]/70 px-2.5 py-2">
+                      <div className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                        <Flag className="h-2.5 w-2.5 text-[var(--text-muted)]" />
+                        Término
+                      </div>
+                      <div className="mt-0.5 truncate font-mono text-[11px] font-medium text-[var(--text-primary)] tabular-nums">
+                        {job.finishedAt
+                          ? formatDateTimeWithSeconds(job.finishedAt, language)
+                          : job.status === 'running'
+                            ? 'Em andamento'
+                            : '—'}
+                      </div>
+                    </div>
+
+                    <div className="bg-[var(--bg-canvas)]/70 px-2.5 py-2">
+                      <div className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                        <Timer className="h-2.5 w-2.5 text-[var(--text-muted)]" />
+                        Duração
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px] font-medium text-[var(--text-primary)] tabular-nums">
+                        {formatDuration(job.startedAt, job.finishedAt)}
+                      </div>
+                    </div>
+
+                    <div className="bg-[var(--bg-canvas)]/70 px-2.5 py-2">
+                      <div className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                        <Gauge className="h-2.5 w-2.5 text-[var(--signal-ok)]" />
+                        Vel. Média
+                      </div>
+                      <div
+                        className={cn(
+                          'mt-0.5 font-mono text-[11px] font-semibold tabular-nums',
+                          job.avgSpeed > 0 ? 'text-[var(--signal-ok)]' : 'text-[var(--text-muted)]'
+                        )}
+                      >
+                        {job.avgSpeed > 0 ? formatSpeed(job.avgSpeed) : '—'}
+                      </div>
+                    </div>
+                  </div>
 
                   {/* Currently transferring active streams */}
                   {job.status === 'running' && job.currentFiles.length > 0 && (

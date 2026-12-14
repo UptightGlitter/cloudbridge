@@ -26,6 +26,8 @@ import {
   Loader2,
   Home,
   Cloud,
+  MoreVertical,
+  X,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import type { FileItem, RemoteInfo, TransferItemRef } from '../../types';
@@ -67,6 +69,28 @@ interface FilePaneProps {
 
 type SortField = 'name' | 'size' | 'modTime' | 'type';
 
+function useIsMobileTouch(): boolean {
+  const [isMobile, setIsMobile] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(pointer: coarse)');
+    const update = () => setIsMobile(mq.matches || window.innerWidth < 768);
+    update();
+    window.addEventListener('resize', update);
+    mq.addEventListener?.('change', update);
+    return () => {
+      window.removeEventListener('resize', update);
+      mq.removeEventListener?.('change', update);
+    };
+  }, []);
+
+  return isMobile;
+}
+
 export function FilePane({
   paneId,
   remotes,
@@ -83,6 +107,7 @@ export function FilePane({
 }: FilePaneProps) {
   const { t, language } = useI18n();
   const { toast } = useToast();
+  const isMobileTouch = useIsMobileTouch();
 
   const [items, setItems] = useState<FileItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -108,7 +133,7 @@ export function FilePane({
   const [previewFile, setPreviewFile] = useState<FileItem | null>(null);
   const [publicLinkTarget, setPublicLinkTarget] = useState<FileItem | null>(null);
 
-  // Right-click context menu
+  // Right-click / mobile action menu
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -204,7 +229,39 @@ export function FilePane({
     }
   };
 
+  const handleOpenItem = (item: FileItem) => {
+    if (item.isDir) {
+      setFilterText('');
+      setSearchResults(null);
+      onPathChange(item.path);
+    } else {
+      setPreviewFile(item);
+    }
+  };
+
   const handleRowClick = (item: FileItem, idx: number, e: React.MouseEvent) => {
+    if (isMobileTouch) {
+      // On touch/mobile: 1 tap opens folders immediately (no awkward double-tap).
+      // Use the generous left checkbox to select folders or multi-select items.
+      if (item.isDir) {
+        handleOpenItem(item);
+        return;
+      }
+      // For files on mobile: if already selecting or in Dual-Pane transfer mode, toggle selection;
+      // otherwise in Explorer open preview directly.
+      if (compact || selectedItems.length > 0) {
+        if (selectedPaths.has(item.path)) {
+          onSelectionChange(selectedItems.filter((i) => i.path !== item.path));
+        } else {
+          onSelectionChange([...selectedItems, item]);
+        }
+        setLastClickedIdx(idx);
+      } else {
+        handleOpenItem(item);
+      }
+      return;
+    }
+
     if (e.shiftKey && lastClickedIdx !== null) {
       const start = Math.min(lastClickedIdx, idx);
       const end = Math.max(lastClickedIdx, idx);
@@ -242,16 +299,6 @@ export function FilePane({
       onSelectionChange([...selectedItems, item]);
     }
     setLastClickedIdx(idx);
-  };
-
-  const handleOpenItem = (item: FileItem) => {
-    if (item.isDir) {
-      setFilterText('');
-      setSearchResults(null);
-      onPathChange(item.path);
-    } else {
-      setPreviewFile(item);
-    }
   };
 
   const handleUploadFiles = async (fileList: FileList | File[]) => {
@@ -597,78 +644,8 @@ export function FilePane({
         </div>
       )}
 
-      {/* Selection Action Bar */}
-      {selectedItems.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/25 bg-[var(--signal-ok-bg)] px-3 py-1.5 text-xs">
-          <span className="font-mono font-semibold text-[var(--signal-ok)]">
-            {t.explorer.selectedCount.replace('{count}', String(selectedItems.length))}
-          </span>
-          <div className="flex flex-wrap items-center gap-1">
-            {selectedItems.length === 1 && !selectedItems[0].isDir && (
-              <>
-                <Button size="xs" variant="ghost" onClick={() => setPreviewFile(selectedItems[0])}>
-                  <Eye className="h-3.5 w-3.5" />
-                  {!compact && t.common.preview}
-                </Button>
-                <a
-                  href={buildContentUrl(remote, selectedItems[0].path, true)}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  {!compact && t.common.download}
-                </a>
-              </>
-            )}
-            {selectedItems.length === 1 && (
-              <>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => {
-                    setRenameTarget(selectedItems[0]);
-                    setRenameValue(selectedItems[0].name);
-                  }}
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                  {!compact && t.common.rename}
-                </Button>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => setPublicLinkTarget(selectedItems[0])}
-                >
-                  <Link2 className="h-3.5 w-3.5" />
-                  {!compact && t.common.publicLink}
-                </Button>
-              </>
-            )}
-            {onRequestTransfer && (
-              <>
-                <Button size="xs" variant="ghost" onClick={() => onRequestTransfer('copy', selectedItems)}>
-                  <Copy className="h-3.5 w-3.5" />
-                  {t.common.copy}
-                </Button>
-                <Button size="xs" variant="ghost" onClick={() => onRequestTransfer('move', selectedItems)}>
-                  <MoveRight className="h-3.5 w-3.5" />
-                  {t.common.move}
-                </Button>
-              </>
-            )}
-            <Button
-              size="xs"
-              variant="ghost"
-              className="text-[var(--signal-danger)] hover:bg-[var(--signal-danger-bg)]"
-              onClick={() => setDeleteConfirmOpen(true)}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              {!compact && t.common.delete}
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* Main Content */}
-      <div className="flex-1 overflow-auto">
+      {/* Main Content — top edge NEVER shifts when selection changes */}
+      <div className={cn('flex-1 overflow-auto', selectedItems.length > 0 && 'pb-14')}>
         {!remote ? (
           <div className="flex h-full flex-col items-center justify-center p-8 text-center text-xs text-[var(--text-muted)]">
             <Cloud className="mb-2 h-8 w-8 opacity-40" />
@@ -695,15 +672,15 @@ export function FilePane({
           <table className="w-full border-collapse text-left text-xs">
             <thead className="sticky top-0 z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
               <tr>
-                <th className="w-9 px-3 py-2">
+                <th className="w-11 px-3 py-2.5">
                   <input
                     type="checkbox"
                     checked={allSelected}
                     onChange={(e) => onSelectionChange(e.target.checked ? displayedItems : [])}
-                    className="rounded border-[var(--border-strong)] accent-emerald-500"
+                    className="h-4 w-4 rounded border-[var(--border-strong)] accent-emerald-500 sm:h-3.5 sm:w-3.5"
                   />
                 </th>
-                <th className="px-2 py-2">
+                <th className="px-2 py-2.5">
                   <button
                     type="button"
                     onClick={() => toggleSort('name')}
@@ -713,7 +690,7 @@ export function FilePane({
                     <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
-                <th className="w-24 px-2 py-2 text-right">
+                <th className="w-20 px-2 py-2.5 text-right sm:w-24">
                   <button
                     type="button"
                     onClick={() => toggleSort('size')}
@@ -724,7 +701,7 @@ export function FilePane({
                   </button>
                 </th>
                 {!compact && (
-                  <th className="hidden w-40 px-3 py-2 text-right sm:table-cell">
+                  <th className="hidden w-40 px-3 py-2.5 text-right sm:table-cell">
                     <button
                       type="button"
                       onClick={() => toggleSort('modTime')}
@@ -735,6 +712,7 @@ export function FilePane({
                     </button>
                   </th>
                 )}
+                <th className="w-9 px-1.5 py-2.5 sm:hidden" aria-label="Ações" />
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -743,25 +721,30 @@ export function FilePane({
                 return (
                   <tr
                     key={item.path}
-                    draggable
+                    draggable={!isMobileTouch}
                     onDragStart={(e) => handleItemDragStart(e, item)}
                     onClick={(e) => handleRowClick(item, idx, e)}
-                    onDoubleClick={() => handleOpenItem(item)}
+                    onDoubleClick={() => {
+                      if (!isMobileTouch) handleOpenItem(item);
+                    }}
                     onContextMenu={(e) => handleContextMenu(e, item)}
                     className={cn(
                       'select-none transition-colors cursor-pointer',
                       isSelected ? 'bg-[var(--signal-ok-bg)]' : 'hover:bg-[var(--bg-subtle)]/70'
                     )}
                   >
-                    <td className="px-3 py-2" onClick={(e) => toggleCheckbox(item, idx, e)}>
+                    <td
+                      className="px-3 py-3 sm:py-2"
+                      onClick={(e) => toggleCheckbox(item, idx, e)}
+                    >
                       <input
                         type="checkbox"
                         checked={isSelected}
                         onChange={() => undefined}
-                        className="rounded border-[var(--border-strong)] accent-emerald-500"
+                        className="h-4 w-4 rounded border-[var(--border-strong)] accent-emerald-500 sm:h-3.5 sm:w-3.5"
                       />
                     </td>
-                    <td className="max-w-0 px-2 py-2">
+                    <td className="max-w-0 px-2 py-3 sm:py-2">
                       <div className="flex items-center gap-2.5">
                         {renderIcon(item)}
                         <div className="min-w-0 flex-1">
@@ -774,9 +757,12 @@ export function FilePane({
                             </div>
                           )}
                         </div>
+                        {isMobileTouch && item.isDir && (
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-60" />
+                        )}
                       </div>
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2 text-right font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                    <td className="whitespace-nowrap px-2 py-3 text-right font-mono text-[11px] text-[var(--text-muted)] tabular-nums sm:py-2">
                       {item.isDir ? '—' : formatBytes(item.size)}
                     </td>
                     {!compact && (
@@ -784,6 +770,21 @@ export function FilePane({
                         {formatDateTime(item.modTime, language)}
                       </td>
                     )}
+                    <td
+                      className="px-1.5 py-2 text-right sm:hidden"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleContextMenu(e, item);
+                      }}
+                    >
+                      <button
+                        type="button"
+                        aria-label="Mais ações"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                      >
+                        <MoreVertical className="h-4 w-4" />
+                      </button>
+                    </td>
                   </tr>
                 );
               })}
@@ -796,10 +797,12 @@ export function FilePane({
               return (
                 <div
                   key={item.path}
-                  draggable
+                  draggable={!isMobileTouch}
                   onDragStart={(e) => handleItemDragStart(e, item)}
                   onClick={(e) => handleRowClick(item, idx, e)}
-                  onDoubleClick={() => handleOpenItem(item)}
+                  onDoubleClick={() => {
+                    if (!isMobileTouch) handleOpenItem(item);
+                  }}
                   onContextMenu={(e) => handleContextMenu(e, item)}
                   className={cn(
                     'group relative flex select-none flex-col items-center rounded-md border p-3 text-center transition-colors cursor-pointer',
@@ -808,13 +811,28 @@ export function FilePane({
                       : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]'
                   )}
                 >
-                  <input
-                    type="checkbox"
-                    checked={isSelected}
+                  <div
                     onClick={(e) => toggleCheckbox(item, idx, e)}
-                    onChange={() => undefined}
-                    className="absolute left-2.5 top-2.5 rounded border-[var(--border-strong)] accent-emerald-500"
-                  />
+                    className="absolute left-1 top-1 flex h-8 w-8 items-center justify-center rounded"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => undefined}
+                      className="h-4 w-4 rounded border-[var(--border-strong)] accent-emerald-500 sm:h-3.5 sm:w-3.5"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Mais ações"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleContextMenu(e, item);
+                    }}
+                    className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] sm:hidden"
+                  >
+                    <MoreVertical className="h-3.5 w-3.5" />
+                  </button>
                   <div className="mb-2 mt-2 flex h-10 w-10 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
                     {renderIcon(item)}
                   </div>
@@ -831,10 +849,94 @@ export function FilePane({
         )}
       </div>
 
+      {/* Bottom Docked Selection Action Bar — overlaid at bottom so items above NEVER shift */}
+      {selectedItems.length > 0 && (
+        <div className="absolute inset-x-0 bottom-[29px] z-20 flex items-center justify-between gap-2 border-t border-emerald-500/30 bg-[var(--bg-surface)]/95 px-3 py-2 text-xs shadow-lg backdrop-blur-md">
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="font-mono font-semibold text-[var(--signal-ok)] tabular-nums">
+              {t.explorer.selectedCount.replace('{count}', String(selectedItems.length))}
+            </span>
+            <button
+              type="button"
+              onClick={() => onSelectionChange([])}
+              title="Limpar seleção"
+              className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="flex items-center gap-1 overflow-x-auto">
+            {selectedItems.length === 1 && !selectedItems[0].isDir && (
+              <>
+                <Button size="xs" variant="ghost" onClick={() => setPreviewFile(selectedItems[0])}>
+                  <Eye className="h-3.5 w-3.5" />
+                  <span className={compact ? 'hidden' : 'hidden sm:inline'}>{t.common.preview}</span>
+                </Button>
+                <a
+                  href={buildContentUrl(remote, selectedItems[0].path, true)}
+                  className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span className={compact ? 'hidden' : 'hidden sm:inline'}>{t.common.download}</span>
+                </a>
+              </>
+            )}
+            {selectedItems.length === 1 && (
+              <>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    setRenameTarget(selectedItems[0]);
+                    setRenameValue(selectedItems[0].name);
+                  }}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  <span className={compact ? 'hidden' : 'hidden sm:inline'}>{t.common.rename}</span>
+                </Button>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => setPublicLinkTarget(selectedItems[0])}
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                  <span className={compact ? 'hidden' : 'hidden sm:inline'}>{t.common.publicLink}</span>
+                </Button>
+              </>
+            )}
+            {onRequestTransfer && (
+              <>
+                <Button size="xs" variant="ghost" onClick={() => onRequestTransfer('copy', selectedItems)}>
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>{t.common.copy}</span>
+                </Button>
+                <Button size="xs" variant="ghost" onClick={() => onRequestTransfer('move', selectedItems)}>
+                  <MoveRight className="h-3.5 w-3.5" />
+                  <span>{t.common.move}</span>
+                </Button>
+              </>
+            )}
+            <Button
+              size="xs"
+              variant="ghost"
+              className="text-[var(--signal-danger)] hover:bg-[var(--signal-danger-bg)]"
+              onClick={() => setDeleteConfirmOpen(true)}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span className={compact ? 'hidden' : 'hidden sm:inline'}>{t.common.delete}</span>
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Footer status */}
       <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 px-3 py-1.5 font-mono text-[10px] text-[var(--text-muted)]">
         <span>{displayedItems.length} item(ns)</span>
-        {!compact && <span className="hidden truncate md:inline">{t.explorer.shortcutsHint}</span>}
+        {isMobileTouch ? (
+          <span className="truncate">Toque para abrir • Caixa p/ selecionar</span>
+        ) : (
+          !compact && <span className="hidden truncate md:inline">{t.explorer.shortcutsHint}</span>
+        )}
       </div>
 
       {/* Right-click Context Menu */}
