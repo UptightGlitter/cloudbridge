@@ -54,6 +54,7 @@ const SENSITIVE_KEY_PATTERNS = [
   /auth/i,
   /sas_url/i,
   /cookie/i,
+  /^2fa$/i,
 ];
 
 export function isSensitiveKey(key: string): boolean {

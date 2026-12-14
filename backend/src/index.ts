@@ -51,6 +51,8 @@ async function buildServer() {
           'req.body.parameters.token',
           'req.body.parameters.pass',
           'req.body.parameters.secret_access_key',
+          'req.body.parameters.2fa',
+          '*.2fa',
         ],
         censor: '[REDACTED]',
       },

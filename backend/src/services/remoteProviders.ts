@@ -228,7 +228,7 @@ export const PROVIDERS: ProviderDefinition[] = [
     category: 'cloud',
     color: '#D9272E',
     oauth: false,
-    description: 'Armazenamento criptografado MEGA usando e-mail e senha.',
+    description: 'Armazenamento criptografado MEGA usando e-mail, senha e suporte opcional a 2FA (TOTP).',
     fields: [
       {
         key: 'user',
@@ -244,6 +244,26 @@ export const PROVIDERS: ProviderDefinition[] = [
         required: true,
         secret: true,
         help: 'A senha será ofuscada automaticamente pelo rclone ao salvar.',
+      },
+      {
+        key: '2fa',
+        label: 'Código de Segurança 2FA (opcional)',
+        type: 'text',
+        secret: true,
+        placeholder: 'Ex: 123456',
+        help: 'Preencha com o código de 6 dígitos atual do seu app autenticador se sua conta MEGA tiver 2FA ativado. Caso o container reinicie depois, edite a nuvem e informe um novo código.',
+      },
+      {
+        key: 'use_https',
+        label: 'Forçar HTTPS nas transferências',
+        type: 'boolean',
+        defaultValue: 'false',
+      },
+      {
+        key: 'hard_delete',
+        label: 'Excluir permanentemente (sem enviar para a lixeira)',
+        type: 'boolean',
+        defaultValue: 'false',
       },
     ],
   },
