@@ -25,10 +25,10 @@ function AuthenticatedApp() {
 
   if (loading) {
     return (
-      <div className="flex h-screen items-center justify-center bg-slate-50 dark:bg-slate-950">
-        <div className="flex flex-col items-center gap-3 text-slate-500">
-          <img src="/icon.svg" alt="CloudBridge" className="h-12 w-12 rounded-xl shadow-sm" />
-          <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
+      <div className="flex h-screen items-center justify-center bg-[var(--bg-canvas)]">
+        <div className="flex flex-col items-center gap-3 text-[var(--text-muted)]">
+          <Loader2 className="h-5 w-5 animate-spin text-[var(--text-primary)]" />
+          <span className="font-mono text-xs">cloudbridge</span>
         </div>
       </div>
     );
@@ -39,7 +39,14 @@ function AuthenticatedApp() {
   }
 
   return (
-    <AppLayout activeTab={activeTab} onSelectTab={setActiveTab}>
+    <AppLayout
+      activeTab={activeTab}
+      onSelectTab={setActiveTab}
+      onOpenRemote={(remoteName) => {
+        setExplorerRemote(remoteName);
+        setActiveTab('explorer');
+      }}
+    >
       {activeTab === 'remotes' && (
         <RemotesPage
           onOpenExplorer={(remoteName) => {

@@ -432,27 +432,24 @@ export function FilePane({
       onDragLeave={() => setIsDragOver('none')}
       onDrop={handleDrop}
       className={cn(
-        'relative flex h-full flex-col overflow-hidden rounded-xl border bg-white shadow-xs outline-none transition-colors dark:bg-slate-900',
-        isDragOver === 'pane'
-          ? 'border-blue-500 ring-2 ring-blue-500/30'
-          : isDragOver === 'os'
-            ? 'border-emerald-500 ring-2 ring-emerald-500/30'
-            : 'border-slate-200 dark:border-slate-800'
+        'cb-surface relative flex h-full flex-col overflow-hidden rounded-lg outline-none transition-colors',
+        isDragOver === 'pane' && 'border-emerald-500 ring-2 ring-emerald-500/25',
+        isDragOver === 'os' && 'border-sky-500 ring-2 ring-sky-500/25'
       )}
     >
       {/* Drag overlay */}
       {isDragOver !== 'none' && (
-        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-blue-600/10 backdrop-blur-[1px]">
-          <div className="rounded-xl border border-blue-400 bg-white/95 px-5 py-3 text-sm font-semibold text-blue-700 shadow-lg dark:bg-slate-900/95 dark:text-blue-300">
+        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-emerald-500/10 backdrop-blur-[1px]">
+          <div className="cb-surface rounded-md border-emerald-500/50 px-5 py-3 text-xs font-semibold text-[var(--signal-ok)] shadow-lg">
             {isDragOver === 'pane' ? t.transfer.dropHint : t.explorer.dropToUpload}
           </div>
         </div>
       )}
 
-      {/* Top header: remote selector + primary actions */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-2.5 dark:border-slate-800">
+      {/* Top header */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
         <div className="flex min-w-[160px] flex-1 items-center gap-2">
-          <Cloud className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+          <Cloud className="h-4 w-4 shrink-0 text-[var(--signal-ok)]" />
           <Select
             value={remote}
             onChange={(e) => {
@@ -470,7 +467,7 @@ export function FilePane({
           </Select>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
           <Button
             variant="ghost"
             size="icon"
@@ -478,7 +475,7 @@ export function FilePane({
             disabled={!remote}
             onClick={() => fileInputRef.current?.click()}
           >
-            <Upload className="h-4 w-4" />
+            <Upload className="h-3.5 w-3.5" />
           </Button>
           <input
             ref={fileInputRef}
@@ -494,7 +491,7 @@ export function FilePane({
             disabled={!remote}
             onClick={() => setMkdirOpen(true)}
           >
-            <FolderPlus className="h-4 w-4" />
+            <FolderPlus className="h-3.5 w-3.5" />
           </Button>
           <Button
             variant="ghost"
@@ -503,16 +500,16 @@ export function FilePane({
             disabled={!remote || loading}
             onClick={() => void loadFiles()}
           >
-            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+            <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
           </Button>
-          <div className="mx-0.5 h-5 w-px bg-slate-200 dark:bg-slate-700" />
+          <div className="mx-1 h-4 w-px bg-[var(--border-subtle)]" />
           <Button
             variant={viewMode === 'list' ? 'secondary' : 'ghost'}
             size="icon"
             title={t.explorer.listView}
             onClick={() => setViewMode('list')}
           >
-            <ListIcon className="h-4 w-4" />
+            <ListIcon className="h-3.5 w-3.5" />
           </Button>
           <Button
             variant={viewMode === 'grid' ? 'secondary' : 'ghost'}
@@ -520,20 +517,20 @@ export function FilePane({
             title={t.explorer.gridView}
             onClick={() => setViewMode('grid')}
           >
-            <LayoutGrid className="h-4 w-4" />
+            <LayoutGrid className="h-3.5 w-3.5" />
           </Button>
         </div>
       </div>
 
       {/* Breadcrumb + Search bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-3 py-2 dark:border-slate-800/80 dark:bg-slate-900/60">
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 px-3 py-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto font-mono text-xs">
           <button
             type="button"
             disabled={!remote || !path}
             onClick={() => onPathChange(getParentPath(path))}
             title="Pasta anterior"
-            className="rounded-md p-1 text-slate-500 hover:bg-slate-200/70 disabled:opacity-30 dark:hover:bg-slate-800 cursor-pointer"
+            className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
           >
             <ArrowUp className="h-3.5 w-3.5" />
           </button>
@@ -542,9 +539,9 @@ export function FilePane({
             type="button"
             disabled={!remote}
             onClick={() => onPathChange('')}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 font-medium text-slate-700 hover:bg-slate-200/70 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            <Home className="h-3.5 w-3.5" />
+            <Home className="h-3 w-3 text-[var(--text-muted)]" />
             {remote || t.common.root}
           </button>
 
@@ -552,11 +549,11 @@ export function FilePane({
             const segPath = breadcrumbs.slice(0, idx + 1).join('/');
             return (
               <React.Fragment key={segPath}>
-                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                <ChevronRight className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
                 <button
                   type="button"
                   onClick={() => onPathChange(segPath)}
-                  className="max-w-[140px] truncate rounded-md px-1.5 py-1 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+                  className="max-w-[140px] truncate rounded px-1.5 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   {seg}
                 </button>
@@ -567,7 +564,7 @@ export function FilePane({
 
         <form onSubmit={handleRecursiveSearch} className="flex items-center gap-1">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--text-muted)]" />
             <Input
               value={filterText}
               onChange={(e) => {
@@ -591,19 +588,19 @@ export function FilePane({
 
       {/* Upload progress bar */}
       {uploadProgress !== null && (
-        <div className="border-b border-blue-100 bg-blue-50/70 px-3 py-2 dark:border-blue-900/50 dark:bg-blue-950/30">
-          <div className="mb-1 flex items-center justify-between text-xs font-medium text-blue-700 dark:text-blue-300">
+        <div className="border-b border-emerald-500/20 bg-[var(--signal-ok-bg)] px-3 py-2">
+          <div className="mb-1 flex items-center justify-between font-mono text-xs font-medium text-[var(--signal-ok)]">
             <span>Enviando arquivos...</span>
             <span className="tabular-nums">{uploadProgress}%</span>
           </div>
-          <ProgressBar value={uploadProgress} color="blue" />
+          <ProgressBar value={uploadProgress} color="green" />
         </div>
       )}
 
       {/* Selection Action Bar */}
       {selectedItems.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-200 bg-blue-50/80 px-3 py-1.5 text-xs dark:border-blue-900/50 dark:bg-blue-950/40">
-          <span className="font-semibold text-blue-800 dark:text-blue-200">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/25 bg-[var(--signal-ok-bg)] px-3 py-1.5 text-xs">
+          <span className="font-mono font-semibold text-[var(--signal-ok)]">
             {t.explorer.selectedCount.replace('{count}', String(selectedItems.length))}
           </span>
           <div className="flex flex-wrap items-center gap-1">
@@ -615,7 +612,7 @@ export function FilePane({
                 </Button>
                 <a
                   href={buildContentUrl(remote, selectedItems[0].path, true)}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                 >
                   <Download className="h-3.5 w-3.5" />
                   {!compact && t.common.download}
@@ -660,7 +657,7 @@ export function FilePane({
             <Button
               size="xs"
               variant="ghost"
-              className="text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-950/50"
+              className="text-[var(--signal-danger)] hover:bg-[var(--signal-danger-bg)]"
               onClick={() => setDeleteConfirmOpen(true)}
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -673,44 +670,44 @@ export function FilePane({
       {/* Main Content */}
       <div className="flex-1 overflow-auto">
         {!remote ? (
-          <div className="flex h-full flex-col items-center justify-center p-8 text-center text-sm text-slate-500">
-            <Cloud className="mb-2 h-10 w-10 text-slate-300 dark:text-slate-700" />
+          <div className="flex h-full flex-col items-center justify-center p-8 text-center text-xs text-[var(--text-muted)]">
+            <Cloud className="mb-2 h-8 w-8 opacity-40" />
             Selecione uma nuvem acima para explorar seus arquivos.
           </div>
         ) : loading ? (
-          <div className="flex h-full items-center justify-center gap-2 p-8 text-sm text-slate-500">
-            <Loader2 className="h-5 w-5 animate-spin" />
+          <div className="flex h-full items-center justify-center gap-2 p-8 text-xs text-[var(--text-muted)]">
+            <Loader2 className="h-4 w-4 animate-spin" />
             {t.common.loading}
           </div>
         ) : error ? (
-          <div className="p-6 text-center text-sm text-red-600 dark:text-red-400">
+          <div className="p-6 text-center text-xs text-[var(--signal-danger)]">
             <p>{error}</p>
-            <Button size="sm" variant="outline" className="mt-3" onClick={() => void loadFiles()}>
+            <Button size="xs" variant="outline" className="mt-3" onClick={() => void loadFiles()}>
               Tentar novamente
             </Button>
           </div>
         ) : displayedItems.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center p-8 text-center text-sm text-slate-500">
-            <Folder className="mb-2 h-10 w-10 text-slate-300 dark:text-slate-700" />
+          <div className="flex h-full flex-col items-center justify-center p-8 text-center text-xs text-[var(--text-muted)]">
+            <Folder className="mb-2 h-8 w-8 opacity-40" />
             {filterText ? t.common.noResults : t.explorer.emptyFolder}
           </div>
         ) : viewMode === 'list' ? (
           <table className="w-full border-collapse text-left text-xs">
-            <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50/95 text-[11px] font-semibold uppercase tracking-wide text-slate-500 backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-400">
+            <thead className="sticky top-0 z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
               <tr>
                 <th className="w-9 px-3 py-2">
                   <input
                     type="checkbox"
                     checked={allSelected}
                     onChange={(e) => onSelectionChange(e.target.checked ? displayedItems : [])}
-                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    className="rounded border-[var(--border-strong)] accent-emerald-500"
                   />
                 </th>
                 <th className="px-2 py-2">
                   <button
                     type="button"
                     onClick={() => toggleSort('name')}
-                    className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     {t.common.name}
                     <ArrowUpDown className="h-3 w-3" />
@@ -720,7 +717,7 @@ export function FilePane({
                   <button
                     type="button"
                     onClick={() => toggleSort('size')}
-                    className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     {t.common.size}
                     <ArrowUpDown className="h-3 w-3" />
@@ -731,7 +728,7 @@ export function FilePane({
                     <button
                       type="button"
                       onClick={() => toggleSort('modTime')}
-                      className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                      className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       {t.common.modified}
                       <ArrowUpDown className="h-3 w-3" />
@@ -740,7 +737,7 @@ export function FilePane({
                 )}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+            <tbody className="divide-y divide-[var(--border-subtle)]">
               {displayedItems.map((item, idx) => {
                 const isSelected = selectedPaths.has(item.path);
                 return (
@@ -753,9 +750,7 @@ export function FilePane({
                     onContextMenu={(e) => handleContextMenu(e, item)}
                     className={cn(
                       'select-none transition-colors cursor-pointer',
-                      isSelected
-                        ? 'bg-blue-50/90 dark:bg-blue-950/50'
-                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                      isSelected ? 'bg-[var(--signal-ok-bg)]' : 'hover:bg-[var(--bg-subtle)]/70'
                     )}
                   >
                     <td className="px-3 py-2" onClick={(e) => toggleCheckbox(item, idx, e)}>
@@ -763,27 +758,29 @@ export function FilePane({
                         type="checkbox"
                         checked={isSelected}
                         onChange={() => undefined}
-                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        className="rounded border-[var(--border-strong)] accent-emerald-500"
                       />
                     </td>
                     <td className="max-w-0 px-2 py-2">
                       <div className="flex items-center gap-2.5">
                         {renderIcon(item)}
                         <div className="min-w-0 flex-1">
-                          <div className="truncate font-medium text-slate-800 dark:text-slate-100">
+                          <div className="truncate font-medium text-[var(--text-primary)]">
                             {item.name}
                           </div>
                           {isRecursiveSearch && (
-                            <div className="truncate text-[10px] text-slate-400">{item.path}</div>
+                            <div className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+                              {item.path}
+                            </div>
                           )}
                         </div>
                       </div>
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2 text-right text-slate-500 tabular-nums dark:text-slate-400">
+                    <td className="whitespace-nowrap px-2 py-2 text-right font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
                       {item.isDir ? '—' : formatBytes(item.size)}
                     </td>
                     {!compact && (
-                      <td className="hidden whitespace-nowrap px-3 py-2 text-right text-slate-500 tabular-nums dark:text-slate-400 sm:table-cell">
+                      <td className="hidden whitespace-nowrap px-3 py-2 text-right font-mono text-[11px] text-[var(--text-muted)] tabular-nums sm:table-cell">
                         {formatDateTime(item.modTime, language)}
                       </td>
                     )}
@@ -793,7 +790,7 @@ export function FilePane({
             </tbody>
           </table>
         ) : (
-          <div className="grid grid-cols-2 gap-2.5 p-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+          <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
             {displayedItems.map((item, idx) => {
               const isSelected = selectedPaths.has(item.path);
               return (
@@ -805,10 +802,10 @@ export function FilePane({
                   onDoubleClick={() => handleOpenItem(item)}
                   onContextMenu={(e) => handleContextMenu(e, item)}
                   className={cn(
-                    'group relative flex select-none flex-col items-center rounded-xl border p-3 text-center transition-all cursor-pointer',
+                    'group relative flex select-none flex-col items-center rounded-md border p-3 text-center transition-colors cursor-pointer',
                     isSelected
-                      ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/40'
-                      : 'border-slate-200/80 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50'
+                      ? 'border-emerald-500/60 bg-[var(--signal-ok-bg)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]'
                   )}
                 >
                   <input
@@ -816,16 +813,16 @@ export function FilePane({
                     checked={isSelected}
                     onClick={(e) => toggleCheckbox(item, idx, e)}
                     onChange={() => undefined}
-                    className="absolute left-2.5 top-2.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    className="absolute left-2.5 top-2.5 rounded border-[var(--border-strong)] accent-emerald-500"
                   />
-                  <div className="mb-2 mt-2 flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800">
+                  <div className="mb-2 mt-2 flex h-10 w-10 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
                     {renderIcon(item)}
                   </div>
-                  <div className="w-full truncate text-xs font-medium text-slate-800 dark:text-slate-100">
+                  <div className="w-full truncate text-xs font-medium text-[var(--text-primary)]">
                     {item.name}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
-                    {item.isDir ? 'Pasta' : formatBytes(item.size)}
+                  <div className="mt-0.5 font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
+                    {item.isDir ? 'DIR' : formatBytes(item.size)}
                   </div>
                 </div>
               );
@@ -835,7 +832,7 @@ export function FilePane({
       </div>
 
       {/* Footer status */}
-      <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/60 px-3 py-1.5 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400">
+      <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 px-3 py-1.5 font-mono text-[10px] text-[var(--text-muted)]">
         <span>{displayedItems.length} item(ns)</span>
         {!compact && <span className="hidden truncate md:inline">{t.explorer.shortcutsHint}</span>}
       </div>
@@ -844,7 +841,7 @@ export function FilePane({
       {contextMenu && (
         <div
           style={{ top: contextMenu.y, left: contextMenu.x }}
-          className="fixed z-50 w-48 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+          className="cb-surface fixed z-50 w-48 overflow-hidden rounded-md py-1 shadow-xl"
           onClick={(e) => e.stopPropagation()}
         >
           <button
@@ -853,9 +850,9 @@ export function FilePane({
               handleOpenItem(contextMenu.item);
               setContextMenu(null);
             }}
-            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            <Eye className="h-3.5 w-3.5" />
+            <Eye className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             {contextMenu.item.isDir ? 'Abrir pasta' : t.common.preview}
           </button>
 
@@ -863,9 +860,9 @@ export function FilePane({
             <a
               href={buildContentUrl(remote, contextMenu.item.path, true)}
               onClick={() => setContextMenu(null)}
-              className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
             >
-              <Download className="h-3.5 w-3.5" />
+              <Download className="h-3.5 w-3.5 text-[var(--text-muted)]" />
               {t.common.download}
             </a>
           )}
@@ -877,9 +874,9 @@ export function FilePane({
               setRenameValue(contextMenu.item.name);
               setContextMenu(null);
             }}
-            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            <Pencil className="h-3.5 w-3.5" />
+            <Pencil className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             {t.common.rename}
           </button>
 
@@ -891,9 +888,9 @@ export function FilePane({
                   onRequestTransfer('copy', selectedItems.length ? selectedItems : [contextMenu.item]);
                   setContextMenu(null);
                 }}
-                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <Copy className="h-3.5 w-3.5" />
+                <Copy className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                 Copiar para nuvem...
               </button>
               <button
@@ -902,9 +899,9 @@ export function FilePane({
                   onRequestTransfer('move', selectedItems.length ? selectedItems : [contextMenu.item]);
                   setContextMenu(null);
                 }}
-                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <MoveRight className="h-3.5 w-3.5" />
+                <MoveRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                 Mover para nuvem...
               </button>
             </>
@@ -916,13 +913,13 @@ export function FilePane({
               setPublicLinkTarget(contextMenu.item);
               setContextMenu(null);
             }}
-            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            <Link2 className="h-3.5 w-3.5" />
+            <Link2 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             {t.common.publicLink}
           </button>
 
-          <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+          <div className="my-1 border-t border-[var(--border-subtle)]" />
 
           <button
             type="button"
@@ -930,7 +927,7 @@ export function FilePane({
               setDeleteConfirmOpen(true);
               setContextMenu(null);
             }}
-            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50 cursor-pointer"
+            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--signal-danger)] hover:bg-[var(--signal-danger-bg)] cursor-pointer"
           >
             <Trash2 className="h-3.5 w-3.5" />
             {t.common.delete}

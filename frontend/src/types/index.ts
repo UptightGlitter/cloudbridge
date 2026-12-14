@@ -78,6 +78,10 @@ export interface TransferItemRef {
 
 export interface TransferOptions {
   transfers?: number;
+  checkers?: number;
+  bufferSizeMb?: number;
+  multiThreadStreams?: number;
+  fastList?: boolean;
   bwlimit?: string;
   include?: string[];
   exclude?: string[];
@@ -176,6 +180,10 @@ export interface AppSettings {
   theme: 'light' | 'dark' | 'system';
   language: 'pt-BR' | 'en-US';
   defaultTransfers: number;
+  defaultCheckers: number;
+  defaultBufferSizeMb: number;
+  defaultMultiThreadStreams: number;
+  defaultFastList: boolean;
   defaultBwlimit: string;
   defaultChecksum: boolean;
   defaultIgnoreExisting: boolean;

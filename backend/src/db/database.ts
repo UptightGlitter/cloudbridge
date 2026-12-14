@@ -122,11 +122,15 @@ export function initDatabase(): void {
     db.prepare('INSERT INTO users (username, password_hash) VALUES (?, ?)').run(config.adminUser, hash);
   }
 
-  // Seed default app settings if absent
+  // Seed default app settings if absent (tuned for VPS high-speed transfers)
   const defaultSettings: Record<string, unknown> = {
-    theme: 'system',
+    theme: 'dark',
     language: 'pt-BR',
-    defaultTransfers: 4,
+    defaultTransfers: 8,
+    defaultCheckers: 16,
+    defaultBufferSizeMb: 64,
+    defaultMultiThreadStreams: 8,
+    defaultFastList: true,
     defaultBwlimit: '',
     defaultChecksum: false,
     defaultIgnoreExisting: false,
@@ -157,6 +161,10 @@ export interface AppSettings {
   theme: 'light' | 'dark' | 'system';
   language: 'pt-BR' | 'en-US';
   defaultTransfers: number;
+  defaultCheckers: number;
+  defaultBufferSizeMb: number;
+  defaultMultiThreadStreams: number;
+  defaultFastList: boolean;
   defaultBwlimit: string;
   defaultChecksum: boolean;
   defaultIgnoreExisting: boolean;
@@ -177,9 +185,13 @@ export function getSettings(): AppSettings {
     }
   }
   return {
-    theme: (map.theme as AppSettings['theme']) || 'system',
+    theme: (map.theme as AppSettings['theme']) || 'dark',
     language: (map.language as AppSettings['language']) || 'pt-BR',
-    defaultTransfers: Number(map.defaultTransfers) || 4,
+    defaultTransfers: Number(map.defaultTransfers) || 8,
+    defaultCheckers: Number(map.defaultCheckers) || 16,
+    defaultBufferSizeMb: Number(map.defaultBufferSizeMb) || 64,
+    defaultMultiThreadStreams: Number(map.defaultMultiThreadStreams) || 8,
+    defaultFastList: map.defaultFastList !== undefined ? Boolean(map.defaultFastList) : true,
     defaultBwlimit: typeof map.defaultBwlimit === 'string' ? map.defaultBwlimit : '',
     defaultChecksum: Boolean(map.defaultChecksum),
     defaultIgnoreExisting: Boolean(map.defaultIgnoreExisting),

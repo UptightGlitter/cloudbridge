@@ -6,20 +6,30 @@ import {
   ArrowLeft,
   Copy,
   MoveRight,
+  Zap,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { FileItem, RemoteInfo, TransferItemRef } from '../types';
+import type { FileItem, RemoteInfo, TransferItemRef, TransferOptions } from '../types';
 import { useI18n } from '../i18n';
 import { useToast } from '../contexts/ToastContext';
 import { Button, Modal } from '../components/ui';
 import { FilePane, type CrossPaneDragPayload } from '../components/files/FilePane';
 import { TransferWizardModal } from '../components/transfers/TransferWizardModal';
+import { cn } from '../lib/utils';
 
 interface TransferPageProps {
   initialLeftRemote?: string;
   initialLeftPath?: string;
   onGoToQueue: () => void;
 }
+
+type SpeedMode = 'safe' | 'balanced' | 'turbo';
+
+const SPEED_PROFILE_OPTS: Record<SpeedMode, TransferOptions> = {
+  safe: { transfers: 4, checkers: 8, bufferSizeMb: 32, multiThreadStreams: 4, fastList: false },
+  balanced: { transfers: 8, checkers: 16, bufferSizeMb: 64, multiThreadStreams: 8, fastList: true },
+  turbo: { transfers: 16, checkers: 32, bufferSizeMb: 128, multiThreadStreams: 16, fastList: true },
+};
 
 export function TransferPage({
   initialLeftRemote = '',
@@ -38,10 +48,10 @@ export function TransferPage({
   const [rightPath, setRightPath] = useState('');
   const [rightSelected, setRightSelected] = useState<FileItem[]>([]);
 
+  const [speedMode, setSpeedMode] = useState<SpeedMode>('turbo');
   const [refreshTick, setRefreshTick] = useState(0);
   const [wizardOpen, setWizardOpen] = useState(false);
 
-  // Drop confirmation modal (lets user pick Copy or Move when dragging between panes)
   const [pendingDrop, setPendingDrop] = useState<{
     srcRemote: string;
     srcPath: string;
@@ -92,9 +102,10 @@ export function TransferPage({
         dstRemote,
         dstPath,
         items,
+        options: SPEED_PROFILE_OPTS[speedMode],
       });
       toast({
-        title: `${mode === 'copy' ? 'Cópia' : 'Movimentação'} iniciada!`,
+        title: `${mode === 'copy' ? 'Cópia' : 'Movimentação'} iniciada (${speedMode.toUpperCase()})`,
         description: `${items.length} item(ns): ${srcRemote}: → ${dstRemote}:`,
         variant: 'success',
       });
@@ -133,105 +144,138 @@ export function TransferPage({
   };
 
   return (
-    <div className="mx-auto flex h-[calc(100vh-5.5rem)] max-w-[1600px] flex-col gap-3">
+    <div className="mx-auto flex h-[calc(100vh-5.5rem)] max-w-[1680px] flex-col gap-3">
       {/* Header */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+          <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
             {t.transfer.title}
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">{t.transfer.subtitle}</p>
+          <p className="text-xs text-[var(--text-secondary)]">{t.transfer.subtitle}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" onClick={handleSwapPanes}>
-            <ArrowLeftRight className="h-4 w-4" />
+            <ArrowLeftRight className="h-3.5 w-3.5" />
             {t.transfer.swapPanes}
           </Button>
           <Button size="sm" onClick={() => setWizardOpen(true)}>
-            <Wand2 className="h-4 w-4" />
+            <Wand2 className="h-3.5 w-3.5" />
             {t.transfer.wizardBtn}
           </Button>
         </div>
       </div>
 
-      {/* Quick Direction Transfer Bar */}
-      <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <Button
-          size="xs"
-          disabled={!leftRemote || !rightRemote || leftSelected.length === 0}
-          onClick={() =>
-            void enqueueQuickTransfer(
-              'copy',
-              leftRemote,
-              leftPath,
-              rightRemote,
-              rightPath,
-              leftSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
-            )
-          }
-        >
-          <Copy className="h-3.5 w-3.5" />
-          {t.transfer.copyRight}
-          {leftSelected.length > 0 && ` (${leftSelected.length})`}
-        </Button>
+      {/* Transfer Bridge & Speed Profile Bar */}
+      <div className="cb-surface flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            size="xs"
+            disabled={!leftRemote || !rightRemote || leftSelected.length === 0}
+            onClick={() =>
+              void enqueueQuickTransfer(
+                'copy',
+                leftRemote,
+                leftPath,
+                rightRemote,
+                rightPath,
+                leftSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
+              )
+            }
+          >
+            <Copy className="h-3.5 w-3.5" />
+            {t.transfer.copyRight}
+            {leftSelected.length > 0 && ` (${leftSelected.length})`}
+          </Button>
 
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={!leftRemote || !rightRemote || leftSelected.length === 0}
-          onClick={() =>
-            void enqueueQuickTransfer(
-              'move',
-              leftRemote,
-              leftPath,
-              rightRemote,
-              rightPath,
-              leftSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
-            )
-          }
-        >
-          <MoveRight className="h-3.5 w-3.5" />
-          {t.transfer.moveRight}
-        </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!leftRemote || !rightRemote || leftSelected.length === 0}
+            onClick={() =>
+              void enqueueQuickTransfer(
+                'move',
+                leftRemote,
+                leftPath,
+                rightRemote,
+                rightPath,
+                leftSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
+              )
+            }
+          >
+            <MoveRight className="h-3.5 w-3.5" />
+            {t.transfer.moveRight}
+          </Button>
 
-        <div className="mx-1 hidden h-4 w-px bg-slate-200 dark:bg-slate-700 sm:block" />
+          <div className="mx-1 hidden h-4 w-px bg-[var(--border-subtle)] sm:block" />
 
-        <Button
-          size="xs"
-          disabled={!leftRemote || !rightRemote || rightSelected.length === 0}
-          onClick={() =>
-            void enqueueQuickTransfer(
-              'copy',
-              rightRemote,
-              rightPath,
-              leftRemote,
-              leftPath,
-              rightSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
-            )
-          }
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          {t.transfer.copyLeft}
-          {rightSelected.length > 0 && ` (${rightSelected.length})`}
-        </Button>
+          <Button
+            size="xs"
+            disabled={!leftRemote || !rightRemote || rightSelected.length === 0}
+            onClick={() =>
+              void enqueueQuickTransfer(
+                'copy',
+                rightRemote,
+                rightPath,
+                leftRemote,
+                leftPath,
+                rightSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
+              )
+            }
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            {t.transfer.copyLeft}
+            {rightSelected.length > 0 && ` (${rightSelected.length})`}
+          </Button>
 
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={!leftRemote || !rightRemote || rightSelected.length === 0}
-          onClick={() =>
-            void enqueueQuickTransfer(
-              'move',
-              rightRemote,
-              rightPath,
-              leftRemote,
-              leftPath,
-              rightSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
-            )
-          }
-        >
-          {t.transfer.moveLeft}
-        </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!leftRemote || !rightRemote || rightSelected.length === 0}
+            onClick={() =>
+              void enqueueQuickTransfer(
+                'move',
+                rightRemote,
+                rightPath,
+                leftRemote,
+                leftPath,
+                rightSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
+              )
+            }
+          >
+            {t.transfer.moveLeft}
+          </Button>
+        </div>
+
+        {/* Speed Profile Segmented Switch */}
+        <div className="flex items-center gap-2">
+          <span className="hidden items-center gap-1 font-mono text-[10px] uppercase text-[var(--text-muted)] md:inline-flex">
+            <Zap className="h-3 w-3 text-[var(--signal-ok)]" />
+            Perfil:
+          </span>
+          <div className="flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px]">
+            {(
+              [
+                { id: 'safe', label: 'Seguro 4x' },
+                { id: 'balanced', label: 'Padrão 8x' },
+                { id: 'turbo', label: 'Turbo 16x' },
+              ] as Array<{ id: SpeedMode; label: string }>
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setSpeedMode(opt.id)}
+                className={cn(
+                  'rounded px-2 py-1 font-mono transition-colors cursor-pointer',
+                  speedMode === opt.id
+                    ? 'bg-[var(--accent-ink)] text-[var(--accent-ink-fg)] font-semibold'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* Side-by-side Dual Panes */}
@@ -270,27 +314,28 @@ export function TransferPage({
         open={Boolean(pendingDrop)}
         onClose={() => setPendingDrop(null)}
         size="sm"
-        title="Confirmar Transferência por Arrastar e Soltar"
+        title="Confirmar Transferência"
         description={
           pendingDrop
             ? `${pendingDrop.items.length} item(ns) de ${pendingDrop.srcRemote}:/${pendingDrop.srcPath} para ${pendingDrop.dstRemote}:/${pendingDrop.dstPath}`
             : undefined
         }
         footer={
-          <Button variant="ghost" onClick={() => setPendingDrop(null)} disabled={dropping}>
+          <Button variant="ghost" size="sm" onClick={() => setPendingDrop(null)} disabled={dropping}>
             Cancelar
           </Button>
         }
       >
         {pendingDrop && (
           <div className="space-y-3">
-            <div className="flex items-center justify-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs font-mono dark:bg-slate-800/60">
+            <div className="flex items-center justify-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs">
               <span>{pendingDrop.srcRemote}:</span>
-              <ArrowRight className="h-4 w-4 text-blue-500" />
+              <ArrowRight className="h-4 w-4 text-[var(--signal-ok)]" />
               <span>{pendingDrop.dstRemote}:</span>
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-2 gap-2">
               <Button
+                size="sm"
                 loading={dropping}
                 onClick={() =>
                   void enqueueQuickTransfer(
@@ -303,10 +348,11 @@ export function TransferPage({
                   )
                 }
               >
-                <Copy className="h-4 w-4" />
+                <Copy className="h-3.5 w-3.5" />
                 Copiar
               </Button>
               <Button
+                size="sm"
                 variant="outline"
                 loading={dropping}
                 onClick={() =>
@@ -320,7 +366,7 @@ export function TransferPage({
                   )
                 }
               >
-                <MoveRight className="h-4 w-4" />
+                <MoveRight className="h-3.5 w-3.5" />
                 Mover
               </Button>
             </div>
@@ -328,7 +374,6 @@ export function TransferPage({
         )}
       </Modal>
 
-      {/* Full Task Wizard */}
       <TransferWizardModal
         open={wizardOpen}
         onClose={() => setWizardOpen(false)}

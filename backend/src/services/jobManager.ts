@@ -23,6 +23,10 @@ export interface TransferItemRef {
 
 export interface TransferOptions {
   transfers?: number;
+  checkers?: number;
+  bufferSizeMb?: number;
+  multiThreadStreams?: number;
+  fastList?: boolean;
   bwlimit?: string;
   include?: string[];
   exclude?: string[];
@@ -177,8 +181,19 @@ function matchesFilters(filePath: string, include?: string[], exclude?: string[]
 
 function buildRcloneTransferConfig(mode: TransferMode, options: TransferOptions): RcloneTransferConfig {
   const settings = getSettings();
+  const transfers = options.transfers ?? settings.defaultTransfers ?? 8;
+  const checkers = options.checkers ?? settings.defaultCheckers ?? 16;
+  const bufferSizeMb = options.bufferSizeMb ?? settings.defaultBufferSizeMb ?? 64;
+  const multiThreadStreams = options.multiThreadStreams ?? settings.defaultMultiThreadStreams ?? 8;
+  const fastList = options.fastList ?? settings.defaultFastList ?? true;
+
   const cfg: RcloneTransferConfig = {
-    Transfers: options.transfers ?? settings.defaultTransfers ?? 4,
+    Transfers: Math.min(64, Math.max(1, transfers)),
+    Checkers: Math.min(64, Math.max(1, checkers)),
+    BufferSize: Math.min(512, Math.max(4, bufferSizeMb)) * 1024 * 1024,
+    MultiThreadStreams: Math.min(32, Math.max(0, multiThreadStreams)),
+    MultiThreadCutoff: 64 * 1024 * 1024,
+    UseListR: fastList,
   };
   const bw = options.bwlimit !== undefined ? options.bwlimit.trim() : settings.defaultBwlimit.trim();
   if (bw && bw !== '0') {
@@ -433,44 +448,63 @@ class JobManager {
       const rcOp: 'copy' | 'move' | 'sync' = job.mode === 'mirror' ? 'sync' : job.mode;
 
       if (job.items && job.items.length > 0) {
-        // Execute selected files/folders sequentially under the same rclone stats group
-        for (const item of job.items) {
-          if (runnerState.canceled) break;
-          const cleanItemPath = normalizePath(item.path);
-          const targetSubPath = joinPath(job.dstPath, item.name);
+        // Execute selected files/folders concurrently (up to Transfers workers) under one rclone stats group
+        const concurrency = Math.max(1, Math.min(rcConfig.Transfers ?? 8, job.items.length));
+        let cursor = 0;
+        const errors: string[] = [];
 
-          let rcJobId: number | undefined;
-          if (item.isDir) {
-            const srcFs = buildFsString(job.srcRemote, cleanItemPath);
-            const dstFs = buildFsString(job.dstRemote, targetSubPath);
-            const res = await rclone.syncStart(rcOp === 'sync' ? 'copy' : rcOp, srcFs, dstFs, {
-              group,
-              config: rcConfig,
-              filter: rcFilter,
-              deleteEmptySrcDirs: rcOp === 'move',
-              createEmptySrcDirs: true,
-            });
-            rcJobId = res.jobid;
-          } else {
-            const res =
-              rcOp === 'move'
-                ? await rclone.moveFile(job.srcRemote, cleanItemPath, job.dstRemote, targetSubPath, {
-                    _async: true,
-                    _group: group,
-                    _config: rcConfig,
-                  })
-                : await rclone.copyFile(job.srcRemote, cleanItemPath, job.dstRemote, targetSubPath, {
-                    _async: true,
-                    _group: group,
-                    _config: rcConfig,
-                  });
-            rcJobId = res.jobid;
-          }
+        const worker = async () => {
+          while (!runnerState.canceled) {
+            const idx = cursor++;
+            if (idx >= job.items!.length) return;
+            const item = job.items![idx];
+            const cleanItemPath = normalizePath(item.path);
+            const targetSubPath = joinPath(job.dstPath, item.name);
 
-          if (rcJobId !== undefined) {
-            db.prepare('UPDATE jobs SET rclone_job_id = ? WHERE id = ?').run(rcJobId, job.id);
-            await this.waitForRcloneJob(job.id, rcJobId, group, runnerState);
+            try {
+              let rcJobId: number | undefined;
+              if (item.isDir) {
+                const srcFs = buildFsString(job.srcRemote, cleanItemPath);
+                const dstFs = buildFsString(job.dstRemote, targetSubPath);
+                const res = await rclone.syncStart(rcOp === 'sync' ? 'copy' : rcOp, srcFs, dstFs, {
+                  group,
+                  config: rcConfig,
+                  filter: rcFilter,
+                  deleteEmptySrcDirs: rcOp === 'move',
+                  createEmptySrcDirs: true,
+                });
+                rcJobId = res.jobid;
+              } else {
+                const res =
+                  rcOp === 'move'
+                    ? await rclone.moveFile(job.srcRemote, cleanItemPath, job.dstRemote, targetSubPath, {
+                        _async: true,
+                        _group: group,
+                        _config: rcConfig,
+                      })
+                    : await rclone.copyFile(job.srcRemote, cleanItemPath, job.dstRemote, targetSubPath, {
+                        _async: true,
+                        _group: group,
+                        _config: rcConfig,
+                      });
+                rcJobId = res.jobid;
+              }
+
+              if (rcJobId !== undefined) {
+                db.prepare('UPDATE jobs SET rclone_job_id = ? WHERE id = ?').run(rcJobId, job.id);
+                await this.waitForRcloneJob(job.id, rcJobId, group, runnerState);
+              }
+            } catch (itemErr) {
+              errors.push(
+                `${item.name}: ${sanitizeErrorString(itemErr instanceof Error ? itemErr.message : String(itemErr))}`
+              );
+            }
           }
+        };
+
+        await Promise.all(Array.from({ length: concurrency }, () => worker()));
+        if (errors.length > 0 && !runnerState.canceled) {
+          throw new Error(errors.join('\n'));
         }
       } else {
         const srcFs = buildFsString(job.srcRemote, job.srcPath);

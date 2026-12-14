@@ -8,7 +8,11 @@ import { rclone } from '../services/rcloneClient.js';
 const updateSettingsSchema = z.object({
   theme: z.enum(['light', 'dark', 'system']).optional(),
   language: z.enum(['pt-BR', 'en-US']).optional(),
-  defaultTransfers: z.coerce.number().int().min(1).max(32).optional(),
+  defaultTransfers: z.coerce.number().int().min(1).max(64).optional(),
+  defaultCheckers: z.coerce.number().int().min(1).max(64).optional(),
+  defaultBufferSizeMb: z.coerce.number().int().min(4).max(512).optional(),
+  defaultMultiThreadStreams: z.coerce.number().int().min(0).max(32).optional(),
+  defaultFastList: z.boolean().optional(),
   defaultBwlimit: z.string().max(32).optional(),
   defaultChecksum: z.boolean().optional(),
   defaultIgnoreExisting: z.boolean().optional(),

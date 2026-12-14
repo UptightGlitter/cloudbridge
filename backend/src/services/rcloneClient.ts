@@ -66,6 +66,11 @@ export interface RcloneJobStatus {
 
 export interface RcloneTransferConfig {
   Transfers?: number;
+  Checkers?: number;
+  BufferSize?: number;
+  MultiThreadStreams?: number;
+  MultiThreadCutoff?: number;
+  UseListR?: boolean;
   BwLimit?: string;
   Checksum?: boolean;
   IgnoreExisting?: boolean;

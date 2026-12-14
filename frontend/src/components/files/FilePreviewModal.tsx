@@ -89,7 +89,7 @@ export function FilePreviewModal({ open, onClose, remote, file }: FilePreviewMod
               href={inlineUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
             >
               <ExternalLink className="h-3.5 w-3.5" />
               Abrir em nova aba
@@ -101,7 +101,7 @@ export function FilePreviewModal({ open, onClose, remote, file }: FilePreviewMod
             </Button>
             <a
               href={downloadUrl}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-medium text-white hover:bg-blue-700"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent-ink)] px-3 text-xs font-medium text-[var(--accent-ink-fg)] transition-colors hover:bg-[var(--accent-ink-hover)]"
             >
               <Download className="h-3.5 w-3.5" />
               Baixar
@@ -115,7 +115,7 @@ export function FilePreviewModal({ open, onClose, remote, file }: FilePreviewMod
           <img
             src={inlineUrl}
             alt={file.name}
-            className="max-h-[65vh] max-w-full rounded-lg object-contain shadow-xs"
+            className="max-h-[65vh] max-w-full rounded-md object-contain"
           />
         )}
 
@@ -124,13 +124,13 @@ export function FilePreviewModal({ open, onClose, remote, file }: FilePreviewMod
             src={inlineUrl}
             controls
             autoPlay={false}
-            className="max-h-[65vh] w-full rounded-lg bg-black"
+            className="max-h-[65vh] w-full rounded-md bg-black"
           />
         )}
 
         {category === 'audio' && (
-          <div className="flex w-full max-w-md flex-col items-center gap-4 rounded-xl border border-slate-200 bg-slate-50 p-8 dark:border-slate-800 dark:bg-slate-800/50">
-            <div className="text-sm font-medium text-slate-800 dark:text-slate-200 truncate max-w-full">
+          <div className="flex w-full max-w-md flex-col items-center gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-8">
+            <div className="max-w-full truncate text-sm font-medium text-[var(--text-primary)]">
               {file.name}
             </div>
             <audio src={inlineUrl} controls className="w-full" />
@@ -141,23 +141,23 @@ export function FilePreviewModal({ open, onClose, remote, file }: FilePreviewMod
           <iframe
             src={inlineUrl}
             title={file.name}
-            className="h-[68vh] w-full rounded-lg border border-slate-200 dark:border-slate-800"
+            className="h-[68vh] w-full rounded-md border border-[var(--border-subtle)]"
           />
         )}
 
         {category === 'text' && (
           <div className="w-full">
             {loadingText ? (
-              <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-500">
-                <Loader2 className="h-5 w-5 animate-spin" />
+              <div className="flex items-center justify-center gap-2 py-12 text-sm text-[var(--text-muted)]">
+                <Loader2 className="h-4 w-4 animate-spin" />
                 Carregando arquivo...
               </div>
             ) : textError ? (
-              <div className="rounded-lg bg-amber-50 p-4 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+              <div className="rounded-md border border-[var(--signal-warn)]/30 bg-[var(--signal-warn-bg)] p-4 text-sm text-[var(--signal-warn)]">
                 {textError}
               </div>
             ) : (
-              <pre className="max-h-[65vh] overflow-auto rounded-xl border border-slate-200 bg-slate-950 p-4 font-mono text-xs leading-relaxed text-slate-100 dark:border-slate-800">
+              <pre className="max-h-[65vh] overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[#09090b] p-4 font-mono text-xs leading-relaxed text-zinc-100">
                 {textContent}
               </pre>
             )}
@@ -166,13 +166,13 @@ export function FilePreviewModal({ open, onClose, remote, file }: FilePreviewMod
 
         {category === 'unsupported' && (
           <div className="flex flex-col items-center gap-3 py-12 text-center">
-            <FileQuestion className="h-12 w-12 text-slate-400" />
-            <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+            <FileQuestion className="h-10 w-10 text-[var(--text-muted)]" />
+            <p className="text-sm font-medium text-[var(--text-secondary)]">
               Pré-visualização não disponível para este tipo de arquivo.
             </p>
             <a
               href={downloadUrl}
-              className="inline-flex h-9 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700"
+              className="inline-flex h-9 items-center gap-2 rounded-md bg-[var(--accent-ink)] px-4 text-sm font-medium text-[var(--accent-ink-fg)] transition-colors hover:bg-[var(--accent-ink-hover)]"
             >
               <Download className="h-4 w-4" />
               Baixar arquivo

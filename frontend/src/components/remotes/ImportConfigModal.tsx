@@ -108,18 +108,18 @@ export function ImportConfigModal({ open, onClose, onImported }: ImportConfigMod
       }
     >
       <div className="space-y-4">
-        <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 p-5 text-center transition-colors hover:border-blue-400 dark:border-slate-700 dark:bg-slate-800/40">
-          <Upload className="h-6 w-6 text-blue-600 dark:text-blue-400" />
-          <div className="text-sm font-medium text-slate-700 dark:text-slate-200">
+        <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)] p-5 text-center transition-colors hover:bg-[var(--bg-hover)]">
+          <Upload className="h-5 w-5 text-[var(--text-primary)]" />
+          <div className="text-sm font-medium text-[var(--text-primary)]">
             Clique para selecionar um arquivo <code className="font-mono">rclone.conf</code>
           </div>
-          <div className="text-xs text-slate-500">Ou cole o conteúdo diretamente abaixo</div>
+          <div className="text-xs text-[var(--text-muted)]">Ou cole o conteúdo diretamente abaixo</div>
           <input type="file" accept=".conf,.ini,.txt" onChange={handleFileChange} className="hidden" />
         </label>
 
         <div>
           <div className="mb-1.5 flex items-center justify-between">
-            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+            <label className="text-xs font-medium text-[var(--text-secondary)]">
               Conteúdo do rclone.conf
             </label>
             <Button
@@ -143,17 +143,17 @@ export function ImportConfigModal({ open, onClose, onImported }: ImportConfigMod
         </div>
 
         {preview.length > 0 && (
-          <div className="space-y-2.5 rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
+          <div className="space-y-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              <span className="text-xs font-semibold text-[var(--text-primary)]">
                 Nuvens detectadas ({preview.length})
               </span>
-              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+              <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
                 <Switch checked={overwrite} onChange={setOverwrite} />
                 Sobrescrever existentes
               </label>
             </div>
-            <div className="max-h-48 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
+            <div className="max-h-48 divide-y divide-[var(--border-subtle)] overflow-y-auto">
               {preview.map((item) => (
                 <label
                   key={item.name}
@@ -164,18 +164,18 @@ export function ImportConfigModal({ open, onClose, onImported }: ImportConfigMod
                       type="checkbox"
                       checked={selected.has(item.name)}
                       onChange={() => toggleSelect(item.name)}
-                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      className="rounded border-[var(--border-strong)] accent-[var(--accent-ink)]"
                     />
-                    <span className="font-medium text-slate-900 dark:text-slate-100">{item.name}</span>
+                    <span className="font-medium text-[var(--text-primary)]">{item.name}</span>
                     <Badge variant="neutral">{item.type}</Badge>
                   </span>
                   {item.exists ? (
-                    <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                    <span className="inline-flex items-center gap-1 text-[var(--signal-warn)]">
                       <AlertTriangle className="h-3.5 w-3.5" />
                       Já existe
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                    <span className="inline-flex items-center gap-1 text-[var(--signal-ok)]">
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       Nova
                     </span>

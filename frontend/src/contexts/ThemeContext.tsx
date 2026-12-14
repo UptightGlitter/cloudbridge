@@ -18,7 +18,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem('cb_theme');
     if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
-    return 'system';
+    return 'dark';
   });
 
   const [systemDark, setSystemDark] = useState<boolean>(() =>

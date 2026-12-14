@@ -44,7 +44,7 @@ export function ScheduleModal({ open, onClose, remotes, editing, onSaved }: Sche
   const [customCron, setCustomCron] = useState('0 3 * * *');
   const [enabled, setEnabled] = useState(true);
 
-  const [transfers, setTransfers] = useState(4);
+  const [transfers, setTransfers] = useState(8);
   const [bwlimit, setBwlimit] = useState('');
   const [ignoreExisting, setIgnoreExisting] = useState(false);
   const [checksum, setChecksum] = useState(false);
@@ -76,7 +76,7 @@ export function ScheduleModal({ open, onClose, remotes, editing, onSaved }: Sche
       setMinute(typeof fc.minute === 'string' ? fc.minute : '00');
       setWeekdays(Array.isArray(fc.weekdays) ? (fc.weekdays as string[]) : ['1', '3', '5']);
       setEnabled(editing.enabled);
-      setTransfers(editing.options.transfers ?? 4);
+      setTransfers(editing.options.transfers ?? 8);
       setBwlimit(editing.options.bwlimit ?? '');
       setIgnoreExisting(Boolean(editing.options.ignoreExisting));
       setChecksum(Boolean(editing.options.checksum));
@@ -93,7 +93,7 @@ export function ScheduleModal({ open, onClose, remotes, editing, onSaved }: Sche
       setWeekdays(['1', '3', '5']);
       setCustomCron('0 3 * * *');
       setEnabled(true);
-      setTransfers(4);
+      setTransfers(8);
       setBwlimit('');
       setIgnoreExisting(false);
       setChecksum(false);
@@ -141,7 +141,7 @@ export function ScheduleModal({ open, onClose, remotes, editing, onSaved }: Sche
       dstRemote,
       dstPath,
       options: {
-        transfers: Number(transfers) || 4,
+        transfers: Number(transfers) || 8,
         bwlimit: bwlimit.trim() || undefined,
         ignoreExisting,
         checksum,
@@ -185,7 +185,7 @@ export function ScheduleModal({ open, onClose, remotes, editing, onSaved }: Sche
       <form id="schedule-form" onSubmit={handleSubmit} className="space-y-4">
         <div className="flex items-center gap-3">
           <div className="flex-1">
-            <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
               Nome do Agendamento *
             </label>
             <Input
@@ -196,7 +196,7 @@ export function ScheduleModal({ open, onClose, remotes, editing, onSaved }: Sche
             />
           </div>
           <div className="pt-5">
-            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+            <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
               <Switch checked={enabled} onChange={setEnabled} />
               Ativo
             </label>
@@ -205,8 +205,10 @@ export function ScheduleModal({ open, onClose, remotes, editing, onSaved }: Sche
 
         {/* Source & Destination */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="space-y-2 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-            <span className="text-xs font-semibold text-slate-500">ORIGEM</span>
+          <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Origem
+            </span>
             <Select value={srcRemote} onChange={(e) => setSrcRemote(e.target.value)} required>
               <option value="">Selecione a nuvem</option>
               {remotes.map((r) => (
@@ -222,8 +224,10 @@ export function ScheduleModal({ open, onClose, remotes, editing, onSaved }: Sche
             />
           </div>
 
-          <div className="space-y-2 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-            <span className="text-xs font-semibold text-slate-500">DESTINO</span>
+          <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Destino
+            </span>
             <Select value={dstRemote} onChange={(e) => setDstRemote(e.target.value)} required>
               <option value="">Selecione a nuvem</option>
               {remotes.map((r) => (
@@ -242,7 +246,7 @@ export function ScheduleModal({ open, onClose, remotes, editing, onSaved }: Sche
 
         {/* Mode */}
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+          <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
             Modo de Transferência
           </label>
           <Select value={mode} onChange={(e) => setMode(e.target.value as TransferMode)}>
@@ -252,7 +256,7 @@ export function ScheduleModal({ open, onClose, remotes, editing, onSaved }: Sche
             <option value="mirror">Espelhar (sincronização estrita com checksum)</option>
           </Select>
           {(mode === 'sync' || mode === 'mirror') && (
-            <p className="mt-1.5 flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400">
+            <p className="mt-1.5 flex items-center gap-1.5 text-xs text-[var(--signal-danger)]">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
               Cuidado: arquivos extras no destino serão excluídos automaticamente a cada execução.
             </p>
@@ -260,23 +264,23 @@ export function ScheduleModal({ open, onClose, remotes, editing, onSaved }: Sche
         </div>
 
         {/* Frequency Builder */}
-        <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/40">
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
-            <CalendarClock className="h-4 w-4 text-blue-600" />
+        <div className="space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+            <CalendarClock className="h-4 w-4 text-[var(--text-secondary)]" />
             Frequência
           </div>
 
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             {(['daily', 'weekly', 'custom'] as FrequencyType[]).map((ft) => (
               <button
                 key={ft}
                 type="button"
                 onClick={() => setFreqType(ft)}
                 className={cn(
-                  'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
+                  'rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
                   freqType === ft
-                    ? 'bg-blue-600 text-white'
-                    : 'bg-white text-slate-600 hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-300'
+                    ? 'bg-[var(--accent-ink)] text-[var(--accent-ink-fg)]'
+                    : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                 )}
               >
                 {ft === 'daily' ? 'Diária' : ft === 'weekly' ? 'Semanal' : 'Cron personalizado'}
@@ -287,7 +291,7 @@ export function ScheduleModal({ open, onClose, remotes, editing, onSaved }: Sche
           {freqType !== 'custom' ? (
             <div className="space-y-3">
               <div className="flex items-center gap-3">
-                <label className="text-xs text-slate-600 dark:text-slate-300">Horário:</label>
+                <label className="text-xs text-[var(--text-secondary)]">Horário:</label>
                 <Input
                   type="time"
                   value={`${hour.padStart(2, '0')}:${minute.padStart(2, '0')}`}
@@ -296,7 +300,7 @@ export function ScheduleModal({ open, onClose, remotes, editing, onSaved }: Sche
                     if (h) setHour(h);
                     if (m) setMinute(m);
                   }}
-                  className="w-32"
+                  className="w-32 font-mono"
                 />
               </div>
               {freqType === 'weekly' && (
@@ -309,10 +313,10 @@ export function ScheduleModal({ open, onClose, remotes, editing, onSaved }: Sche
                         type="button"
                         onClick={() => toggleDay(d.id)}
                         className={cn(
-                          'h-8 w-11 rounded-lg text-xs font-medium transition-colors cursor-pointer',
+                          'h-8 w-11 rounded-md text-xs font-medium transition-colors cursor-pointer',
                           active
-                            ? 'bg-blue-600 text-white'
-                            : 'border border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                            ? 'bg-[var(--accent-ink)] text-[var(--accent-ink-fg)]'
+                            : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                         )}
                       >
                         {d.label}
@@ -330,7 +334,7 @@ export function ScheduleModal({ open, onClose, remotes, editing, onSaved }: Sche
                 placeholder="minuto hora dia mês dia-da-semana (ex: 0 */6 * * *)"
                 className="font-mono text-xs"
               />
-              <p className="mt-1 text-[11px] text-slate-500">
+              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
                 Formato padrão 5 campos. Exemplos: <code>0 */6 * * *</code> (a cada 6h),{' '}
                 <code>30 2 * * 0</code> (domingos às 02:30).
               </p>
@@ -338,24 +342,24 @@ export function ScheduleModal({ open, onClose, remotes, editing, onSaved }: Sche
           )}
 
           {/* Cron Preview */}
-          <div className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-700 dark:bg-slate-900">
-            <div className="flex items-center justify-between text-[11px] text-slate-500">
+          <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 text-xs">
+            <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
               <span>Expressão gerada:</span>
-              <code className="font-mono font-semibold text-blue-600 dark:text-blue-400">
+              <code className="font-mono font-semibold text-[var(--text-primary)]">
                 {computedCron}
               </code>
             </div>
             {cronError ? (
-              <p className="mt-1.5 text-red-600 dark:text-red-400">{cronError}</p>
+              <p className="mt-1.5 text-[var(--signal-danger)]">{cronError}</p>
             ) : (
               nextRuns.length > 0 && (
-                <div className="mt-2 space-y-0.5 text-[11px] text-slate-600 dark:text-slate-300">
-                  <div className="flex items-center gap-1 font-medium text-slate-500">
+                <div className="mt-2 space-y-0.5 text-[11px] text-[var(--text-secondary)]">
+                  <div className="flex items-center gap-1 font-medium text-[var(--text-muted)]">
                     <Clock className="h-3 w-3" />
                     Próximas execuções:
                   </div>
                   {nextRuns.slice(0, 3).map((iso) => (
-                    <div key={iso} className="pl-4 tabular-nums">
+                    <div key={iso} className="pl-4 font-mono tabular-nums">
                       • {formatDateTime(iso, language)}
                     </div>
                   ))}
@@ -368,29 +372,30 @@ export function ScheduleModal({ open, onClose, remotes, editing, onSaved }: Sche
         {/* Compact Options */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
               Transferências paralelas
             </label>
             <Input
               type="number"
               min={1}
-              max={32}
+              max={64}
               value={transfers}
               onChange={(e) => setTransfers(Number(e.target.value))}
+              className="font-mono"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
               Limite de banda (opcional)
             </label>
             <Input
               value={bwlimit}
               onChange={(e) => setBwlimit(e.target.value)}
-              placeholder="Ex: 10M"
+              placeholder="Ex: 50M (vazio = sem limite)"
             />
           </div>
         </div>
-        <div className="flex flex-wrap gap-6 pt-1 text-xs text-slate-700 dark:text-slate-300">
+        <div className="flex flex-wrap gap-6 pt-1 text-xs text-[var(--text-secondary)]">
           <label className="flex items-center gap-2">
             <Switch checked={ignoreExisting} onChange={setIgnoreExisting} />
             Ignorar existentes

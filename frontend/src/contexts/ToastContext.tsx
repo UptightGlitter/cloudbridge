@@ -50,7 +50,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        className="fixed bottom-4 right-4 z-[100] flex w-full max-w-sm flex-col gap-2 pointer-events-none px-4 sm:px-0"
+        className="pointer-events-none fixed bottom-4 right-4 z-[100] flex w-full max-w-sm flex-col gap-2 px-4 sm:px-0"
       >
         {items.map((item) => {
           const Icon =
@@ -66,27 +66,26 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             <div
               key={item.id}
               className={cn(
-                'pointer-events-auto flex items-start gap-3 rounded-xl border p-3.5 shadow-lg backdrop-blur-md transition-all',
-                'bg-white/95 dark:bg-slate-900/95',
-                item.variant === 'success' && 'border-emerald-200 dark:border-emerald-800/70',
-                item.variant === 'error' && 'border-red-200 dark:border-red-800/70',
-                item.variant === 'warning' && 'border-amber-200 dark:border-amber-800/70',
-                item.variant === 'info' && 'border-slate-200 dark:border-slate-800'
+                'cb-surface pointer-events-auto flex items-start gap-3 rounded-lg p-3.5 shadow-lg',
+                item.variant === 'success' && 'border-l-2 border-l-emerald-500',
+                item.variant === 'error' && 'border-l-2 border-l-red-500',
+                item.variant === 'warning' && 'border-l-2 border-l-amber-500',
+                item.variant === 'info' && 'border-l-2 border-l-sky-500'
               )}
             >
               <Icon
                 className={cn(
-                  'mt-0.5 h-5 w-5 shrink-0',
-                  item.variant === 'success' && 'text-emerald-600 dark:text-emerald-400',
-                  item.variant === 'error' && 'text-red-600 dark:text-red-400',
-                  item.variant === 'warning' && 'text-amber-600 dark:text-amber-400',
-                  item.variant === 'info' && 'text-blue-600 dark:text-blue-400'
+                  'mt-0.5 h-4 w-4 shrink-0',
+                  item.variant === 'success' && 'text-[var(--signal-ok)]',
+                  item.variant === 'error' && 'text-[var(--signal-danger)]',
+                  item.variant === 'warning' && 'text-[var(--signal-warn)]',
+                  item.variant === 'info' && 'text-[var(--signal-info)]'
                 )}
               />
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{item.title}</p>
+                <p className="text-[13px] font-medium text-[var(--text-primary)]">{item.title}</p>
                 {item.description && (
-                  <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400 break-words">
+                  <p className="mt-0.5 text-xs text-[var(--text-secondary)] break-words">
                     {item.description}
                   </p>
                 )}
@@ -94,9 +93,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => dismiss(item.id)}
-                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
               >
-                <X className="h-4 w-4" />
+                <X className="h-3.5 w-3.5" />
               </button>
             </div>
           );

@@ -66,19 +66,19 @@ export function PublicLinkModal({ open, onClose, remote, path, itemName }: Publi
       }
     >
       {loading ? (
-        <div className="flex items-center justify-center gap-2 py-8 text-sm text-slate-500">
-          <Loader2 className="h-5 w-5 animate-spin" />
+        <div className="flex items-center justify-center gap-2 py-8 text-sm text-[var(--text-muted)]">
+          <Loader2 className="h-4 w-4 animate-spin" />
           Gerando link público no provedor...
         </div>
       ) : error ? (
-        <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+        <div className="flex items-start gap-2.5 rounded-lg border border-[var(--signal-warn)]/30 bg-[var(--signal-warn-bg)] p-3.5 text-xs text-[var(--signal-warn)]">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
       ) : (
         <div className="space-y-3">
-          <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-            <Link2 className="h-4 w-4 text-blue-600" />
+          <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+            <Link2 className="h-4 w-4 text-[var(--signal-info)]" />
             Qualquer pessoa com este link poderá acessar o item (conforme política do provedor):
           </div>
           <div className="flex gap-2">
@@ -92,7 +92,7 @@ export function PublicLinkModal({ open, onClose, remote, path, itemName }: Publi
             href={url}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--signal-info)] hover:underline"
           >
             <ExternalLink className="h-3.5 w-3.5" />
             Abrir link em nova aba

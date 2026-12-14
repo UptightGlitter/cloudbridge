@@ -7,8 +7,9 @@ import {
   Save,
   KeyRound,
   LogOut,
-  CheckCircle2,
-  XCircle,
+  Zap,
+  Gauge,
+  ShieldCheck,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AppSettings, SessionInfo, SystemInfo } from '../types';
@@ -16,7 +17,50 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useI18n } from '../i18n';
 import { useToast } from '../contexts/ToastContext';
 import { formatDateTime } from '../lib/format';
-import { Badge, Button, Card, Input, Select, Switch } from '../components/ui';
+import { Badge, Button, Card, Input, Select, StatusDot, Switch } from '../components/ui';
+import { cn } from '../lib/utils';
+
+const SPEED_PRESETS = [
+  {
+    id: 'safe',
+    label: 'Conservador',
+    desc: 'Evita rate-limit (429) em provedores restritivos',
+    icon: ShieldCheck,
+    values: {
+      defaultTransfers: 4,
+      defaultCheckers: 8,
+      defaultBufferSizeMb: 32,
+      defaultMultiThreadStreams: 4,
+      defaultFastList: false,
+    },
+  },
+  {
+    id: 'balanced',
+    label: 'Equilibrado (Padrão)',
+    desc: 'Ótimo equilíbrio entre velocidade e RAM',
+    icon: Gauge,
+    values: {
+      defaultTransfers: 8,
+      defaultCheckers: 16,
+      defaultBufferSizeMb: 64,
+      defaultMultiThreadStreams: 8,
+      defaultFastList: true,
+    },
+  },
+  {
+    id: 'turbo',
+    label: 'Turbo VPS (1 Gbps+)',
+    desc: 'Máximo paralelismo para Oracle VPS / servidores rápidos',
+    icon: Zap,
+    values: {
+      defaultTransfers: 16,
+      defaultCheckers: 32,
+      defaultBufferSizeMb: 128,
+      defaultMultiThreadStreams: 16,
+      defaultFastList: true,
+    },
+  },
+] as const;
 
 export function SettingsPage() {
   const { setTheme } = useTheme();
@@ -24,9 +68,13 @@ export function SettingsPage() {
   const { toast } = useToast();
 
   const [settings, setSettings] = useState<AppSettings>({
-    theme: 'system',
+    theme: 'dark',
     language: 'pt-BR',
-    defaultTransfers: 4,
+    defaultTransfers: 8,
+    defaultCheckers: 16,
+    defaultBufferSizeMb: 64,
+    defaultMultiThreadStreams: 8,
+    defaultFastList: true,
     defaultBwlimit: '',
     defaultChecksum: false,
     defaultIgnoreExisting: false,
@@ -36,7 +84,6 @@ export function SettingsPage() {
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [saving, setSaving] = useState(false);
 
-  // Password change form
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -110,23 +157,23 @@ export function SettingsPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+        <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
           {t.settings.title}
         </h1>
-        <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{t.settings.subtitle}</p>
+        <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{t.settings.subtitle}</p>
       </div>
 
-      {/* Appearance & Defaults Form */}
-      <form onSubmit={handleSaveSettings} className="space-y-6">
+      <form onSubmit={handleSaveSettings} className="space-y-5">
+        {/* Appearance & Language */}
         <Card className="p-5 space-y-4">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-            <Palette className="h-4 w-4 text-blue-600" />
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)] font-mono">
+            <Palette className="h-3.5 w-3.5" />
             {t.settings.appearance}
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
                 {t.settings.theme}
               </label>
               <Select
@@ -137,14 +184,14 @@ export function SettingsPage() {
                   setTheme(next);
                 }}
               >
-                <option value="system">{t.settings.themeSystem}</option>
-                <option value="light">{t.settings.themeLight}</option>
                 <option value="dark">{t.settings.themeDark}</option>
+                <option value="light">{t.settings.themeLight}</option>
+                <option value="system">{t.settings.themeSystem}</option>
               </Select>
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
                 {t.settings.language}
               </label>
               <Select
@@ -162,30 +209,114 @@ export function SettingsPage() {
           </div>
         </Card>
 
-        <Card className="p-5 space-y-4">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-            <Sliders className="h-4 w-4 text-blue-600" />
-            {t.settings.defaults}
+        {/* High-Performance Transfer Engine */}
+        <Card className="p-5 space-y-5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              <Sliders className="h-3.5 w-3.5" />
+              Engine de Transferência (Performance VPS)
+            </div>
+            <Badge variant="green" className="font-mono">
+              {settings.defaultTransfers}x · {settings.defaultBufferSizeMb}MB RAM/stream
+            </Badge>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {/* 1-click Speed Presets */}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            {SPEED_PRESETS.map((preset) => {
+              const Icon = preset.icon;
+              const isActive =
+                settings.defaultTransfers === preset.values.defaultTransfers &&
+                settings.defaultBufferSizeMb === preset.values.defaultBufferSizeMb &&
+                settings.defaultMultiThreadStreams === preset.values.defaultMultiThreadStreams;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setSettings((s) => ({ ...s, ...preset.values }))}
+                  className={cn(
+                    'flex flex-col items-start rounded-md border p-3 text-left transition-colors cursor-pointer',
+                    isActive
+                      ? 'border-emerald-500/60 bg-[var(--signal-ok-bg)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
+                  )}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                    <Icon className={cn('h-3.5 w-3.5', isActive ? 'text-[var(--signal-ok)]' : 'text-[var(--text-muted)]')} />
+                    {preset.label}
+                  </div>
+                  <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">{preset.desc}</p>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3">
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t.transfer.parallelTransfers}
+              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                Transferências paralelas
               </label>
               <Input
                 type="number"
                 min={1}
-                max={32}
+                max={64}
                 value={settings.defaultTransfers}
                 onChange={(e) =>
-                  setSettings((s) => ({ ...s, defaultTransfers: Number(e.target.value) || 4 }))
+                  setSettings((s) => ({ ...s, defaultTransfers: Number(e.target.value) || 8 }))
                 }
               />
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                Checkers paralelos
+              </label>
+              <Input
+                type="number"
+                min={1}
+                max={64}
+                value={settings.defaultCheckers}
+                onChange={(e) =>
+                  setSettings((s) => ({ ...s, defaultCheckers: Number(e.target.value) || 16 }))
+                }
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                Buffer por arquivo (MB)
+              </label>
+              <Input
+                type="number"
+                min={4}
+                max={512}
+                value={settings.defaultBufferSizeMb}
+                onChange={(e) =>
+                  setSettings((s) => ({ ...s, defaultBufferSizeMb: Number(e.target.value) || 64 }))
+                }
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                Multi-thread streams
+              </label>
+              <Input
+                type="number"
+                min={0}
+                max={32}
+                value={settings.defaultMultiThreadStreams}
+                onChange={(e) =>
+                  setSettings((s) => ({
+                    ...s,
+                    defaultMultiThreadStreams: Number(e.target.value) || 0,
+                  }))
+                }
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
                 {t.settings.maxConcurrentJobs}
               </label>
               <Input
@@ -200,26 +331,33 @@ export function SettingsPage() {
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
                 Limite de banda padrão
               </label>
               <Input
                 value={settings.defaultBwlimit}
                 onChange={(e) => setSettings((s) => ({ ...s, defaultBwlimit: e.target.value }))}
-                placeholder="Ex: 20M (vazio = ilimitado)"
+                placeholder="Vazio = ilimitado"
               />
             </div>
           </div>
 
-          <div className="space-y-2.5 pt-1">
-            <label className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-300">
+          <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-3">
+            <label className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+              <span>Usar --fast-list (listagem em memória, muito mais rápida em pastas grandes)</span>
+              <Switch
+                checked={settings.defaultFastList}
+                onChange={(v) => setSettings((s) => ({ ...s, defaultFastList: v }))}
+              />
+            </label>
+            <label className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
               <span>{t.transfer.ignoreExisting}</span>
               <Switch
                 checked={settings.defaultIgnoreExisting}
                 onChange={(v) => setSettings((s) => ({ ...s, defaultIgnoreExisting: v }))}
               />
             </label>
-            <label className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-300">
+            <label className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
               <span>{t.transfer.checksum}</span>
               <Switch
                 checked={settings.defaultChecksum}
@@ -228,9 +366,9 @@ export function SettingsPage() {
             </label>
           </div>
 
-          <div className="flex justify-end pt-2">
-            <Button type="submit" loading={saving}>
-              <Save className="h-4 w-4" />
+          <div className="flex justify-end pt-1">
+            <Button type="submit" size="sm" loading={saving}>
+              <Save className="h-3.5 w-3.5" />
               {t.common.save}
             </Button>
           </div>
@@ -239,14 +377,14 @@ export function SettingsPage() {
 
       {/* Account Security */}
       <Card className="p-5 space-y-5">
-        <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-          <Shield className="h-4 w-4 text-blue-600" />
+        <div className="flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <Shield className="h-3.5 w-3.5" />
           {t.settings.security}
         </div>
 
         <form onSubmit={handleChangePassword} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
               {t.settings.currentPassword}
             </label>
             <Input
@@ -257,7 +395,7 @@ export function SettingsPage() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
               {t.settings.newPassword}
             </label>
             <Input
@@ -269,7 +407,7 @@ export function SettingsPage() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
               {t.settings.confirmPassword}
             </label>
             <Input
@@ -282,16 +420,15 @@ export function SettingsPage() {
           </div>
           <div className="sm:col-span-3 flex justify-end">
             <Button type="submit" variant="outline" size="sm" loading={changingPass}>
-              <KeyRound className="h-4 w-4" />
+              <KeyRound className="h-3.5 w-3.5" />
               {t.settings.changePassword}
             </Button>
           </div>
         </form>
 
-        {/* Active Sessions */}
-        <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
+        <div className="border-t border-[var(--border-subtle)] pt-4">
           <div className="mb-3 flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <span className="text-xs font-semibold text-[var(--text-secondary)]">
               {t.settings.sessions} ({sessions.length})
             </span>
             {sessions.length > 1 && (
@@ -301,22 +438,22 @@ export function SettingsPage() {
               </Button>
             )}
           </div>
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             {sessions.map((sess) => (
               <div
                 key={sess.id}
-                className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/60"
+                className="flex items-center justify-between gap-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono font-medium text-slate-800 dark:text-slate-200">
+                    <span className="font-mono font-medium text-[var(--text-primary)]">
                       {sess.ipAddress || 'IP desconhecido'}
                     </span>
                     {sess.current && <Badge variant="green">Atual</Badge>}
                   </div>
-                  <div className="truncate text-[11px] text-slate-500">{sess.userAgent || '—'}</div>
+                  <div className="truncate text-[11px] text-[var(--text-muted)]">{sess.userAgent || '—'}</div>
                 </div>
-                <span className="shrink-0 text-[11px] text-slate-400 tabular-nums">
+                <span className="shrink-0 font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
                   {formatDateTime(sess.lastSeenAt, language)}
                 </span>
               </div>
@@ -328,38 +465,35 @@ export function SettingsPage() {
       {/* System Status */}
       {systemInfo && (
         <Card className="p-5 space-y-3">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-            <Server className="h-4 w-4 text-blue-600" />
+          <div className="flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <Server className="h-3.5 w-3.5" />
             {t.settings.system}
           </div>
-          <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
-            <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60">
-              <div className="text-slate-500">Status rclone RC</div>
-              <div className="mt-1 flex items-center gap-1.5 font-semibold">
-                {systemInfo.rcloneConnected ? (
-                  <>
-                    <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                    Conectado
-                  </>
-                ) : (
-                  <>
-                    <XCircle className="h-4 w-4 text-red-500" />
-                    Offline
-                  </>
-                )}
+          <div className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-[var(--border-subtle)] bg-[var(--border-subtle)] text-xs sm:grid-cols-4">
+            <div className="bg-[var(--bg-canvas)] p-3">
+              <div className="font-mono text-[10px] uppercase text-[var(--text-muted)]">rclone RC</div>
+              <div className="mt-1 flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                <StatusDot state={systemInfo.rcloneConnected ? 'ok' : 'error'} />
+                {systemInfo.rcloneConnected ? 'Conectado' : 'Offline'}
               </div>
             </div>
-            <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60">
-              <div className="text-slate-500">Versão rclone</div>
-              <div className="mt-1 font-mono font-semibold">{systemInfo.rcloneVersion || '—'}</div>
+            <div className="bg-[var(--bg-canvas)] p-3">
+              <div className="font-mono text-[10px] uppercase text-[var(--text-muted)]">Versão rclone</div>
+              <div className="mt-1 font-mono font-semibold text-[var(--text-primary)]">
+                {systemInfo.rcloneVersion || '—'}
+              </div>
             </div>
-            <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60">
-              <div className="text-slate-500">Fuso horário</div>
-              <div className="mt-1 font-mono font-semibold">{systemInfo.timezone}</div>
+            <div className="bg-[var(--bg-canvas)] p-3">
+              <div className="font-mono text-[10px] uppercase text-[var(--text-muted)]">Timezone</div>
+              <div className="mt-1 font-mono font-semibold text-[var(--text-primary)]">
+                {systemInfo.timezone}
+              </div>
             </div>
-            <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60">
-              <div className="text-slate-500">Nuvens conectadas</div>
-              <div className="mt-1 font-semibold tabular-nums">{systemInfo.remotesCount}</div>
+            <div className="bg-[var(--bg-canvas)] p-3">
+              <div className="font-mono text-[10px] uppercase text-[var(--text-muted)]">Nuvens</div>
+              <div className="mt-1 font-mono font-semibold tabular-nums text-[var(--text-primary)]">
+                {systemInfo.remotesCount}
+              </div>
             </div>
           </div>
         </Card>

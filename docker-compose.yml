@@ -13,6 +13,11 @@ services:
       - --rc-serve
       - --config=/config/rclone/rclone.conf
       - --cache-dir=/cache
+      - --transfers=8
+      - --checkers=16
+      - --buffer-size=64M
+      - --multi-thread-streams=8
+      - --multi-thread-cutoff=64M
     environment:
       TZ: ${TZ:-America/Sao_Paulo}
       RCLONE_RC_USER: ${RCLONE_RC_USER:-rclone_rc}

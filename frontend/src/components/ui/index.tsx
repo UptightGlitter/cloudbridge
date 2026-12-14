@@ -15,27 +15,27 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         ref={ref}
         disabled={disabled || loading}
         className={cn(
-          'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/70 disabled:pointer-events-none disabled:opacity-50 cursor-pointer',
+          'inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 disabled:pointer-events-none disabled:opacity-45 cursor-pointer select-none',
           variant === 'primary' &&
-            'bg-blue-600 text-white hover:bg-blue-700 active:bg-blue-800 shadow-xs',
+            'bg-[var(--accent-ink)] text-[var(--accent-ink-fg)] hover:bg-[var(--accent-ink-hover)] active:scale-[0.99]',
           variant === 'secondary' &&
-            'bg-slate-100 text-slate-900 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700',
+            'bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)]',
           variant === 'outline' &&
-            'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800',
+            'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)]',
           variant === 'ghost' &&
-            'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white',
+            'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
           variant === 'danger' &&
-            'bg-red-600 text-white hover:bg-red-700 active:bg-red-800 shadow-xs',
+            'bg-red-600 text-white hover:bg-red-700 active:bg-red-800',
           size === 'xs' && 'h-7 px-2.5 text-xs',
           size === 'sm' && 'h-8 px-3 text-xs',
-          size === 'md' && 'h-9 px-3.5 text-sm',
+          size === 'md' && 'h-9 px-3.5 text-[13px]',
           size === 'lg' && 'h-10 px-4 text-sm',
           size === 'icon' && 'h-8 w-8 p-0',
           className
         )}
         {...props}
       >
-        {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+        {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
         {children}
       </button>
     );
@@ -48,10 +48,9 @@ export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttribute
     <input
       ref={ref}
       className={cn(
-        'flex h-9 w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 transition-colors',
-        'focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20',
+        'flex h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors',
+        'hover:border-[var(--border-strong)] focus:border-[var(--text-primary)] focus:outline-none',
         'disabled:cursor-not-allowed disabled:opacity-50',
-        'dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-400',
         className
       )}
       {...props}
@@ -67,10 +66,9 @@ export const Textarea = React.forwardRef<
   <textarea
     ref={ref}
     className={cn(
-      'flex min-h-[84px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 transition-colors',
-      'focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20',
+      'flex min-h-[84px] w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors',
+      'hover:border-[var(--border-strong)] focus:border-[var(--text-primary)] focus:outline-none',
       'disabled:cursor-not-allowed disabled:opacity-50',
-      'dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-400',
       className
     )}
     {...props}
@@ -83,10 +81,9 @@ export const Select = React.forwardRef<HTMLSelectElement, React.SelectHTMLAttrib
     <select
       ref={ref}
       className={cn(
-        'flex h-9 w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 transition-colors',
-        'focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20',
+        'flex h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[13px] text-[var(--text-primary)] transition-colors',
+        'hover:border-[var(--border-strong)] focus:border-[var(--text-primary)] focus:outline-none',
         'disabled:cursor-not-allowed disabled:opacity-50',
-        'dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:focus:border-blue-400',
         className
       )}
       {...props}
@@ -107,17 +104,71 @@ export function Badge({
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium',
-        variant === 'neutral' && 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
-        variant === 'blue' && 'bg-blue-50 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300',
-        variant === 'green' && 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300',
-        variant === 'amber' && 'bg-amber-50 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300',
-        variant === 'red' && 'bg-red-50 text-red-700 dark:bg-red-950/70 dark:text-red-300',
-        variant === 'purple' && 'bg-purple-50 text-purple-700 dark:bg-purple-950/70 dark:text-purple-300',
+        'inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium tracking-tight border',
+        variant === 'neutral' &&
+          'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]',
+        variant === 'blue' &&
+          'border-sky-500/25 bg-[var(--signal-info-bg)] text-[var(--signal-info)]',
+        variant === 'green' &&
+          'border-emerald-500/25 bg-[var(--signal-ok-bg)] text-[var(--signal-ok)]',
+        variant === 'amber' &&
+          'border-amber-500/25 bg-[var(--signal-warn-bg)] text-[var(--signal-warn)]',
+        variant === 'red' &&
+          'border-red-500/25 bg-[var(--signal-danger-bg)] text-[var(--signal-danger)]',
+        variant === 'purple' &&
+          'border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[var(--text-primary)] font-mono',
         className
       )}
     >
       {children}
+    </span>
+  );
+}
+
+export function Kbd({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <kbd
+      className={cn(
+        'inline-flex h-5 min-w-5 items-center justify-center rounded border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-1.5 font-mono text-[10px] font-medium text-[var(--text-secondary)]',
+        className
+      )}
+    >
+      {children}
+    </kbd>
+  );
+}
+
+export function StatusDot({
+  state = 'ok',
+  pulse = false,
+}: {
+  state?: 'ok' | 'active' | 'warn' | 'error' | 'idle';
+  pulse?: boolean;
+}) {
+  return (
+    <span className="relative inline-flex h-2 w-2 shrink-0">
+      {pulse && (
+        <span
+          className={cn(
+            'absolute inline-flex h-full w-full animate-ping rounded-full opacity-70',
+            state === 'ok' && 'bg-emerald-500',
+            state === 'active' && 'bg-sky-400',
+            state === 'warn' && 'bg-amber-500',
+            state === 'error' && 'bg-red-500',
+            state === 'idle' && 'bg-zinc-500'
+          )}
+        />
+      )}
+      <span
+        className={cn(
+          'relative inline-flex h-2 w-2 rounded-full',
+          state === 'ok' && 'bg-emerald-500',
+          state === 'active' && 'bg-sky-400',
+          state === 'warn' && 'bg-amber-500',
+          state === 'error' && 'bg-red-500',
+          state === 'idle' && 'bg-zinc-500'
+        )}
+      />
     </span>
   );
 }
@@ -130,12 +181,7 @@ export function Card({
   className?: string;
 }) {
   return (
-    <div
-      className={cn(
-        'rounded-xl border border-slate-200/90 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900',
-        className
-      )}
-    >
+    <div className={cn('cb-surface rounded-lg transition-colors', className)}>
       {children}
     </div>
   );
@@ -152,11 +198,11 @@ export function ProgressBar({
 }) {
   const clamped = Math.max(0, Math.min(100, value));
   return (
-    <div className={cn('h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800', className)}>
+    <div className={cn('h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]', className)}>
       <div
         className={cn(
           'h-full rounded-full transition-all duration-300',
-          color === 'blue' && 'bg-blue-600 dark:bg-blue-500',
+          color === 'blue' && 'bg-[var(--text-primary)]',
           color === 'green' && 'bg-emerald-500',
           color === 'amber' && 'bg-amber-500',
           color === 'red' && 'bg-red-500'
@@ -164,6 +210,52 @@ export function ProgressBar({
         style={{ width: `${clamped}%` }}
       />
     </div>
+  );
+}
+
+export function SpeedSparkline({
+  data,
+  height = 56,
+  className,
+}: {
+  data: number[];
+  height?: number;
+  className?: string;
+}) {
+  const width = 320;
+  const maxVal = Math.max(...data, 1);
+  const points = data.map((v, i) => {
+    const x = (i / Math.max(1, data.length - 1)) * width;
+    const y = height - 4 - (v / maxVal) * (height - 10);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+
+  const linePath = points.length > 0 ? `M ${points.join(' L ')}` : '';
+  const areaPath = points.length > 0 ? `${linePath} L ${width},${height} L 0,${height} Z` : '';
+
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="none"
+      className={cn('w-full overflow-visible', className)}
+      style={{ height }}
+    >
+      <defs>
+        <linearGradient id="cb-speed-grad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="var(--signal-ok)" stopOpacity="0.28" />
+          <stop offset="100%" stopColor="var(--signal-ok)" stopOpacity="0.0" />
+        </linearGradient>
+      </defs>
+      <path d={areaPath} fill="url(#cb-speed-grad)" />
+      <path
+        d={linePath}
+        fill="none"
+        stroke="var(--signal-ok)"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }
 
@@ -184,8 +276,8 @@ export function Switch({
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cn(
-        'relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50',
-        checked ? 'bg-blue-600' : 'bg-slate-200 dark:bg-slate-700'
+        'relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 disabled:opacity-50',
+        checked ? 'bg-emerald-500' : 'bg-[var(--bg-hover)] border-[var(--border-strong)]'
       )}
     >
       <span
@@ -228,14 +320,14 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
         className={cn(
-          'flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900',
+          'cb-surface flex max-h-[90vh] w-full flex-col overflow-hidden rounded-lg',
           size === 'sm' && 'max-w-md',
           size === 'md' && 'max-w-lg',
           size === 'lg' && 'max-w-2xl',
@@ -243,17 +335,17 @@ export function Modal({
           size === '2xl' && 'max-w-5xl'
         )}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--border-subtle)] px-5 py-4">
           <div className="min-w-0">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">{title}</h2>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">{title}</h2>
             {description && (
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{description}</p>
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{description}</p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+            className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -262,7 +354,7 @@ export function Modal({
         <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
 
         {footer && (
-          <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50/70 px-5 py-3 dark:border-slate-800 dark:bg-slate-900/80">
+          <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-5 py-3">
             {footer}
           </div>
         )}
@@ -309,7 +401,7 @@ export function ConfirmDialog({
         </>
       }
     >
-      <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">{description}</p>
+      <p className="text-sm text-[var(--text-secondary)] leading-relaxed">{description}</p>
     </Modal>
   );
 }

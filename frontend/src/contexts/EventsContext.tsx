@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
 import { useI18n } from '../i18n';
@@ -8,6 +8,10 @@ import type { TransferJob } from '../types';
 interface EventsContextValue {
   jobs: TransferJob[];
   activeCount: number;
+  runningCount: number;
+  aggregateSpeed: number;
+  peakSpeed: number;
+  speedHistory: number[];
   connected: boolean;
   refreshJobs: () => Promise<void>;
 }
@@ -15,9 +19,15 @@ interface EventsContextValue {
 const EventsContext = createContext<EventsContextValue>({
   jobs: [],
   activeCount: 0,
+  runningCount: 0,
+  aggregateSpeed: 0,
+  peakSpeed: 0,
+  speedHistory: [],
   connected: false,
   refreshJobs: async () => undefined,
 });
+
+const HISTORY_POINTS = 48;
 
 export function EventsProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
@@ -25,6 +35,11 @@ export function EventsProvider({ children }: { children: React.ReactNode }) {
   const { t } = useI18n();
   const [jobs, setJobs] = useState<TransferJob[]>([]);
   const [connected, setConnected] = useState(false);
+  const [speedHistory, setSpeedHistory] = useState<number[]>(() => Array(HISTORY_POINTS).fill(0));
+  const [peakSpeed, setPeakSpeed] = useState(0);
+
+  const jobsRef = useRef<TransferJob[]>([]);
+  jobsRef.current = jobs;
 
   const upsertJob = useCallback((job: TransferJob) => {
     setJobs((prev) => {
@@ -46,10 +61,28 @@ export function EventsProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user]);
 
+  // Sample aggregate transfer speed every second for live telemetry sparkline
+  useEffect(() => {
+    if (!user) return;
+    const timer = setInterval(() => {
+      const totalSpeed = jobsRef.current
+        .filter((j) => j.status === 'running')
+        .reduce((acc, j) => acc + (j.speed || 0), 0);
+
+      setSpeedHistory((prev) => [...prev.slice(1), totalSpeed]);
+      if (totalSpeed > 0) {
+        setPeakSpeed((prev) => Math.max(prev, totalSpeed));
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [user]);
+
   useEffect(() => {
     if (!user) {
       setJobs([]);
       setConnected(false);
+      setSpeedHistory(Array(HISTORY_POINTS).fill(0));
+      setPeakSpeed(0);
       return;
     }
 
@@ -126,10 +159,35 @@ export function EventsProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user, upsertJob, toast, t.queue.jobCompletedToast, t.queue.jobFailedToast]);
 
-  const activeCount = jobs.filter((j) => j.status === 'running' || j.status === 'queued').length;
+  const { activeCount, runningCount, aggregateSpeed } = useMemo(() => {
+    let active = 0;
+    let running = 0;
+    let speed = 0;
+    for (const j of jobs) {
+      if (j.status === 'running') {
+        active++;
+        running++;
+        speed += j.speed || 0;
+      } else if (j.status === 'queued') {
+        active++;
+      }
+    }
+    return { activeCount: active, runningCount: running, aggregateSpeed: speed };
+  }, [jobs]);
 
   return (
-    <EventsContext.Provider value={{ jobs, activeCount, connected, refreshJobs }}>
+    <EventsContext.Provider
+      value={{
+        jobs,
+        activeCount,
+        runningCount,
+        aggregateSpeed,
+        peakSpeed,
+        speedHistory,
+        connected,
+        refreshJobs,
+      }}
+    >
       {children}
     </EventsContext.Provider>
   );

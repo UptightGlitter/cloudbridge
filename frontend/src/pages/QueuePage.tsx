@@ -13,6 +13,8 @@ import {
   AlertTriangle,
   Gauge,
   FileCheck2,
+  Zap,
+  TrendingUp,
 } from 'lucide-react';
 import { useEvents } from '../contexts/EventsContext';
 import { useI18n } from '../i18n';
@@ -20,13 +22,13 @@ import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
 import { formatBytes, formatDateTime, formatEta, formatRemotePath, formatSpeed } from '../lib/format';
 import type { JobStatus, TransferJob } from '../types';
-import { Badge, Button, Card, ProgressBar } from '../components/ui';
+import { Badge, Button, Card, ProgressBar, SpeedSparkline, StatusDot } from '../components/ui';
 import { cn } from '../lib/utils';
 
 type FilterTab = 'all' | 'running' | 'queued' | 'completed' | 'failed';
 
 export function QueuePage() {
-  const { jobs, refreshJobs } = useEvents();
+  const { jobs, aggregateSpeed, peakSpeed, speedHistory, runningCount, refreshJobs } = useEvents();
   const { t, language } = useI18n();
   const { toast } = useToast();
 
@@ -51,6 +53,12 @@ export function QueuePage() {
     }),
     [jobs]
   );
+
+  const avgActiveSpeed = useMemo(() => {
+    const nonZero = speedHistory.filter((s) => s > 0);
+    if (nonZero.length === 0) return 0;
+    return nonZero.reduce((a, b) => a + b, 0) / nonZero.length;
+  }, [speedHistory]);
 
   const toggleLog = (id: string) => {
     setExpandedLogs((prev) => {
@@ -113,8 +121,8 @@ export function QueuePage() {
   const renderStatusBadge = (status: JobStatus) => {
     if (status === 'running') {
       return (
-        <Badge variant="blue">
-          <Activity className="h-3 w-3 animate-pulse" />
+        <Badge variant="green">
+          <StatusDot state="ok" pulse />
           {t.queue.running}
         </Badge>
       );
@@ -129,8 +137,8 @@ export function QueuePage() {
     }
     if (status === 'completed') {
       return (
-        <Badge variant="green">
-          <CheckCircle2 className="h-3 w-3" />
+        <Badge variant="neutral">
+          <CheckCircle2 className="h-3 w-3 text-[var(--signal-ok)]" />
           {t.queue.completed}
         </Badge>
       );
@@ -161,12 +169,12 @@ export function QueuePage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+          <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
             {t.queue.title}
           </h1>
-          <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{t.queue.subtitle}</p>
+          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{t.queue.subtitle}</p>
         </div>
 
         <Button
@@ -176,30 +184,82 @@ export function QueuePage() {
           disabled={counts.completed + counts.failed === 0}
           onClick={() => void handleClearFinished()}
         >
-          <Trash2 className="h-4 w-4" />
+          <Trash2 className="h-3.5 w-3.5" />
           {t.queue.clearHistory}
         </Button>
       </div>
 
-      {/* Filter pills */}
-      <div className="flex flex-wrap gap-1.5">
+      {/* CortexUI Real-Time Throughput Console */}
+      <Card className="overflow-hidden">
+        <div className="grid grid-cols-1 divide-y divide-[var(--border-subtle)] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+          <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] lg:col-span-5">
+            <div className="p-4">
+              <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                <Zap className="h-3 w-3 text-[var(--signal-ok)]" />
+                Atual
+              </div>
+              <div className="mt-1.5 font-mono text-lg font-semibold text-[var(--text-primary)] tabular-nums">
+                {formatSpeed(aggregateSpeed)}
+              </div>
+              <div className="mt-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+                {runningCount} ativa(s)
+              </div>
+            </div>
+
+            <div className="p-4">
+              <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                <TrendingUp className="h-3 w-3 text-[var(--signal-info)]" />
+                Pico
+              </div>
+              <div className="mt-1.5 font-mono text-lg font-semibold text-[var(--text-primary)] tabular-nums">
+                {formatSpeed(peakSpeed)}
+              </div>
+              <div className="mt-0.5 font-mono text-[10px] text-[var(--text-muted)]">sessão</div>
+            </div>
+
+            <div className="p-4">
+              <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                <Gauge className="h-3 w-3 text-[var(--text-muted)]" />
+                Média
+              </div>
+              <div className="mt-1.5 font-mono text-lg font-semibold text-[var(--text-primary)] tabular-nums">
+                {formatSpeed(avgActiveSpeed)}
+              </div>
+              <div className="mt-0.5 font-mono text-[10px] text-[var(--text-muted)]">últimos 48s</div>
+            </div>
+          </div>
+
+          <div className="flex flex-col justify-between bg-[var(--bg-canvas)]/60 p-4 lg:col-span-7">
+            <div className="mb-1 flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+              <span>Throughput em Tempo Real (SSE)</span>
+              <span>janela 48s</span>
+            </div>
+            <SpeedSparkline data={speedHistory} height={46} />
+          </div>
+        </div>
+      </Card>
+
+      {/* Segmented Filter Bar */}
+      <div className="flex flex-wrap gap-1 border-b border-[var(--border-subtle)] pb-2">
         {tabs.map((item) => (
           <button
             key={item.id}
             type="button"
             onClick={() => setTab(item.id)}
             className={cn(
-              'inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer',
+              'inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
               tab === item.id
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                ? 'bg-[var(--accent-ink)] text-[var(--accent-ink-fg)]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             )}
           >
             {item.label}
             <span
               className={cn(
-                'rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums',
-                tab === item.id ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                'rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums',
+                tab === item.id
+                  ? 'bg-black/20 dark:bg-black/20'
+                  : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
               )}
             >
               {counts[item.id]}
@@ -211,11 +271,11 @@ export function QueuePage() {
       {/* Jobs list */}
       {filtered.length === 0 ? (
         <Card className="flex flex-col items-center justify-center py-16 text-center">
-          <Activity className="mb-3 h-10 w-10 text-slate-300 dark:text-slate-700" />
-          <p className="text-sm text-slate-500 dark:text-slate-400">{t.queue.empty}</p>
+          <Activity className="mb-3 h-8 w-8 text-[var(--text-muted)]" />
+          <p className="text-xs text-[var(--text-secondary)]">{t.queue.empty}</p>
         </Card>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {filtered.map((job) => {
             const logExpanded = expandedLogs.has(job.id);
             const barColor =
@@ -225,10 +285,10 @@ export function QueuePage() {
                   ? 'red'
                   : job.status === 'canceled'
                     ? 'amber'
-                    : 'blue';
+                    : 'green';
 
             return (
-              <Card key={job.id} className="p-4 sm:p-5">
+              <Card key={job.id} className="p-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="min-w-0 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
@@ -236,17 +296,22 @@ export function QueuePage() {
                       <Badge variant="purple" className="uppercase text-[10px]">
                         {job.mode}
                       </Badge>
+                      {job.options.transfers && (
+                        <Badge variant="neutral" className="font-mono text-[10px]">
+                          {job.options.transfers} streams
+                        </Badge>
+                      )}
                       {job.items && job.items.length > 0 && (
                         <Badge variant="neutral">{job.items.length} item(ns)</Badge>
                       )}
-                      <span className="text-[11px] text-slate-400">
+                      <span className="font-mono text-[11px] text-[var(--text-muted)]">
                         {formatDateTime(job.createdAt, language)}
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs text-slate-800 dark:text-slate-100">
+                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs text-[var(--text-primary)]">
                       <span className="break-all">{formatRemotePath(job.srcRemote, job.srcPath)}</span>
-                      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-blue-500" />
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--signal-ok)]" />
                       <span className="break-all">{formatRemotePath(job.dstRemote, job.dstPath)}</span>
                     </div>
                   </div>
@@ -282,31 +347,31 @@ export function QueuePage() {
                         onClick={() => void handleDelete(job)}
                         title="Remover do histórico"
                       >
-                        <Trash2 className="h-4 w-4 text-slate-400 hover:text-red-500" />
+                        <Trash2 className="h-3.5 w-3.5 text-[var(--text-muted)] hover:text-red-500" />
                       </Button>
                     )}
                   </div>
                 </div>
 
                 {/* Progress & Metrics */}
-                <div className="mt-4 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                <div className="mt-3.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
+                    <span className="font-semibold text-[var(--text-primary)] tabular-nums">
                       {job.progress.toFixed(1)}%
                     </span>
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-500 dark:text-slate-400 tabular-nums">
-                      <span className="inline-flex items-center gap-1">
-                        <Gauge className="h-3.5 w-3.5" />
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[var(--text-secondary)] tabular-nums">
+                      <span className="inline-flex items-center gap-1 text-[var(--text-primary)]">
+                        <Gauge className="h-3.5 w-3.5 text-[var(--signal-ok)]" />
                         {formatSpeed(job.speed)}
                       </span>
                       <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3.5 w-3.5" />
-                        {t.queue.eta}: {formatEta(job.eta)}
+                        <Clock className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                        {formatEta(job.eta)}
                       </span>
                       <span className="inline-flex items-center gap-1">
-                        <FileCheck2 className="h-3.5 w-3.5" />
+                        <FileCheck2 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                         {job.transfersDone}
-                        {job.transfersTotal > 0 ? ` / ${job.transfersTotal}` : ''} {t.queue.files.toLowerCase()}
+                        {job.transfersTotal > 0 ? `/${job.transfersTotal}` : ''}
                       </span>
                       <span>
                         {formatBytes(job.bytesTransferred)}
@@ -317,36 +382,42 @@ export function QueuePage() {
 
                   <ProgressBar value={job.progress} color={barColor} />
 
-                  {/* Currently transferring files */}
+                  {/* Currently transferring active streams */}
                   {job.status === 'running' && job.currentFiles.length > 0 && (
-                    <div className="mt-2 space-y-1 rounded-lg bg-slate-50 p-2.5 text-[11px] dark:bg-slate-800/60">
-                      {job.currentFiles.slice(0, 3).map((cf) => (
-                        <div key={cf.name} className="flex items-center justify-between gap-3">
-                          <span className="truncate font-mono text-slate-700 dark:text-slate-300">
-                            {cf.name}
-                          </span>
-                          <span className="shrink-0 text-slate-500 tabular-nums">
-                            {cf.percentage}% • {formatSpeed(cf.speed)}
-                          </span>
+                    <div className="mt-2 space-y-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-[11px]">
+                      {job.currentFiles.slice(0, 5).map((cf) => (
+                        <div key={cf.name} className="space-y-1">
+                          <div className="flex items-center justify-between gap-3 font-mono">
+                            <span className="truncate text-[var(--text-secondary)]">{cf.name}</span>
+                            <span className="shrink-0 text-[var(--text-muted)] tabular-nums">
+                              {cf.percentage}% · {formatSpeed(cf.speed)}
+                            </span>
+                          </div>
+                          <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                            <div
+                              className="h-full bg-emerald-500/80 transition-all duration-300"
+                              style={{ width: `${Math.min(100, cf.percentage)}%` }}
+                            />
+                          </div>
                         </div>
                       ))}
                     </div>
                   )}
 
-                  {/* Error log accordion */}
+                  {/* Error log console */}
                   {job.errorLog && (
                     <div className="pt-1">
                       <button
                         type="button"
                         onClick={() => toggleLog(job.id)}
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 hover:underline dark:text-red-400 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-[var(--signal-danger)] hover:underline cursor-pointer"
                       >
                         <AlertTriangle className="h-3.5 w-3.5" />
                         {t.queue.errorLog} ({job.errorsCount || 1})
                         {logExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                       </button>
                       {logExpanded && (
-                        <pre className="mt-2 max-h-40 overflow-auto rounded-lg border border-red-200 bg-red-50/70 p-3 font-mono text-[11px] text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">
+                        <pre className="mt-2 max-h-40 overflow-auto rounded-md border border-red-500/25 bg-[var(--signal-danger-bg)] p-3 font-mono text-[11px] text-[var(--signal-danger)]">
                           {job.errorLog}
                         </pre>
                       )}

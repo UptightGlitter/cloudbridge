@@ -10,6 +10,7 @@ import {
   ChevronUp,
   FlaskConical,
   Play,
+  Zap,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import type { DryRunResult, RemoteInfo, TransferItemRef, TransferMode, TransferOptions } from '../../types';
@@ -54,7 +55,11 @@ export function TransferWizardModal({
   const [mode, setMode] = useState<TransferMode>(initialMode);
 
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [transfers, setTransfers] = useState(4);
+  const [transfers, setTransfers] = useState(8);
+  const [checkers, setCheckers] = useState(16);
+  const [bufferSizeMb, setBufferSizeMb] = useState(64);
+  const [multiThreadStreams, setMultiThreadStreams] = useState(8);
+  const [fastList, setFastList] = useState(true);
   const [bwlimit, setBwlimit] = useState('');
   const [includeText, setIncludeText] = useState('');
   const [excludeText, setExcludeText] = useState('');
@@ -84,7 +89,11 @@ export function TransferWizardModal({
     api
       .getSettings()
       .then(({ settings }) => {
-        setTransfers(settings.defaultTransfers || 4);
+        setTransfers(settings.defaultTransfers || 8);
+        setCheckers(settings.defaultCheckers || 16);
+        setBufferSizeMb(settings.defaultBufferSizeMb || 64);
+        setMultiThreadStreams(settings.defaultMultiThreadStreams || 8);
+        setFastList(settings.defaultFastList ?? true);
         setBwlimit(settings.defaultBwlimit || '');
         setChecksum(settings.defaultChecksum);
         setIgnoreExisting(settings.defaultIgnoreExisting);
@@ -92,8 +101,34 @@ export function TransferWizardModal({
       .catch(() => undefined);
   }, [open, initialSrcRemote, initialSrcPath, initialDstRemote, initialDstPath, initialMode, remotes]);
 
+  const applyPreset = (preset: 'safe' | 'balanced' | 'turbo') => {
+    if (preset === 'safe') {
+      setTransfers(4);
+      setCheckers(8);
+      setBufferSizeMb(32);
+      setMultiThreadStreams(4);
+      setFastList(false);
+    } else if (preset === 'balanced') {
+      setTransfers(8);
+      setCheckers(16);
+      setBufferSizeMb(64);
+      setMultiThreadStreams(8);
+      setFastList(true);
+    } else {
+      setTransfers(16);
+      setCheckers(32);
+      setBufferSizeMb(128);
+      setMultiThreadStreams(16);
+      setFastList(true);
+    }
+  };
+
   const buildOptions = (): TransferOptions => ({
-    transfers: Number(transfers) || 4,
+    transfers: Number(transfers) || 8,
+    checkers: Number(checkers) || 16,
+    bufferSizeMb: Number(bufferSizeMb) || 64,
+    multiThreadStreams: Number(multiThreadStreams) || 0,
+    fastList,
     bwlimit: bwlimit.trim() || undefined,
     include: includeText
       .split(/\r?\n|,/)
@@ -203,39 +238,42 @@ export function TransferWizardModal({
         description={
           hasSelectedItems
             ? `Transferindo ${selectedItems!.length} item(ns) selecionado(s).`
-            : 'Configure origem, destino, modo de transferência e opções avançadas.'
+            : 'Configure origem, destino, modo de transferência e perfil de velocidade.'
         }
         footer={
           <div className="flex w-full flex-wrap items-center justify-between gap-2">
             {!hasSelectedItems ? (
-              <Button variant="outline" onClick={() => void handleSimulate()} loading={simulating}>
-                <FlaskConical className="h-4 w-4" />
+              <Button variant="outline" size="sm" onClick={() => void handleSimulate()} loading={simulating}>
+                <FlaskConical className="h-3.5 w-3.5" />
                 {t.transfer.dryRunBtn}
               </Button>
             ) : (
               <div />
             )}
             <div className="flex items-center gap-2">
-              <Button variant="ghost" onClick={onClose}>
+              <Button variant="ghost" size="sm" onClick={onClose}>
                 {t.common.cancel}
               </Button>
               <Button
+                size="sm"
                 variant={mode === 'sync' || mode === 'mirror' ? 'danger' : 'primary'}
                 onClick={() => void handleStart()}
                 loading={submitting}
               >
-                <Play className="h-4 w-4" />
+                <Play className="h-3.5 w-3.5" />
                 {t.transfer.startNowBtn}
               </Button>
             </div>
           </div>
         }
       >
-        <div className="space-y-5">
+        <div className="space-y-4">
           {/* Source & Destination */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
-              <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Origem</div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3.5">
+              <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Origem
+              </div>
               <Select value={srcRemote} onChange={(e) => setSrcRemote(e.target.value)} disabled={hasSelectedItems}>
                 <option value="">{t.common.selectCloud}</option>
                 {remotes.map((r) => (
@@ -253,7 +291,7 @@ export function TransferWizardModal({
               {hasSelectedItems && (
                 <div className="flex flex-wrap gap-1 pt-1">
                   {selectedItems!.slice(0, 4).map((i) => (
-                    <Badge key={i.path} variant="blue">
+                    <Badge key={i.path} variant="green">
                       {i.name}
                     </Badge>
                   ))}
@@ -264,8 +302,10 @@ export function TransferWizardModal({
               )}
             </div>
 
-            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
-              <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Destino</div>
+            <div className="space-y-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3.5">
+              <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Destino
+              </div>
               <Select value={dstRemote} onChange={(e) => setDstRemote(e.target.value)}>
                 <option value="">{t.common.selectCloud}</option>
                 {remotes.map((r) => (
@@ -284,10 +324,10 @@ export function TransferWizardModal({
 
           {/* Transfer Mode */}
           <div>
-            <label className="mb-2 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <label className="mb-2 block font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               Modo de Transferência
             </label>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {availableModes.map((m) => {
                 const Icon = m.icon;
                 const active = mode === m.id;
@@ -297,27 +337,23 @@ export function TransferWizardModal({
                     type="button"
                     onClick={() => setMode(m.id)}
                     className={cn(
-                      'flex items-start gap-3 rounded-xl border p-3 text-left transition-all cursor-pointer',
+                      'flex items-start gap-2.5 rounded-md border p-3 text-left transition-colors cursor-pointer',
                       active
                         ? m.danger
-                          ? 'border-red-500 bg-red-50/70 dark:bg-red-950/30'
-                          : 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/30'
-                        : 'border-slate-200 hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-700'
+                          ? 'border-red-500/60 bg-[var(--signal-danger-bg)]'
+                          : 'border-emerald-500/60 bg-[var(--signal-ok-bg)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
                     )}
                   >
                     <Icon
                       className={cn(
                         'mt-0.5 h-4 w-4 shrink-0',
-                        m.danger ? 'text-red-500' : 'text-blue-600 dark:text-blue-400'
+                        m.danger ? 'text-[var(--signal-danger)]' : 'text-[var(--signal-ok)]'
                       )}
                     />
                     <div>
-                      <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                        {m.title}
-                      </div>
-                      <p className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                        {m.desc}
-                      </p>
+                      <div className="text-xs font-semibold text-[var(--text-primary)]">{m.title}</div>
+                      <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">{m.desc}</p>
                     </div>
                   </button>
                 );
@@ -325,88 +361,112 @@ export function TransferWizardModal({
             </div>
           </div>
 
-          {/* Clear warning for Sync / Mirror */}
           {(mode === 'sync' || mode === 'mirror') && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+            <div className="flex items-start gap-2.5 rounded-md border border-red-500/30 bg-[var(--signal-danger-bg)] p-3 text-xs text-[var(--signal-danger)]">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <span>{t.transfer.syncDangerWarning}</span>
             </div>
           )}
 
-          {/* Friendly Advanced Options */}
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800">
+          {/* Quick Performance Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5">
+            <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
+              <Zap className="h-3.5 w-3.5 text-[var(--signal-ok)]" />
+              Velocidade:
+              <span className="font-mono text-[11px] text-[var(--text-primary)]">
+                {transfers}x · {bufferSizeMb}MB · {multiThreadStreams} streams
+              </span>
+            </span>
+            <div className="flex items-center gap-1">
+              <Button type="button" size="xs" variant={transfers === 4 ? 'primary' : 'outline'} onClick={() => applyPreset('safe')}>
+                Seguro
+              </Button>
+              <Button type="button" size="xs" variant={transfers === 8 ? 'primary' : 'outline'} onClick={() => applyPreset('balanced')}>
+                Equilibrado
+              </Button>
+              <Button type="button" size="xs" variant={transfers >= 16 ? 'primary' : 'outline'} onClick={() => applyPreset('turbo')}>
+                Turbo VPS
+              </Button>
+            </div>
+          </div>
+
+          {/* Advanced Options */}
+          <div className="rounded-md border border-[var(--border-subtle)]">
             <button
               type="button"
               onClick={() => setShowAdvanced((s) => !s)}
-              className="flex w-full items-center justify-between px-4 py-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800/50 cursor-pointer"
+              className="flex w-full items-center justify-between px-4 py-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
             >
               <span className="flex items-center gap-2">
-                <SlidersHorizontal className="h-4 w-4 text-slate-400" />
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                 {t.transfer.advancedOptions}
               </span>
               {showAdvanced ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
             </button>
 
             {showAdvanced && (
-              <div className="space-y-4 border-t border-slate-200 p-4 dark:border-slate-800">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-4 border-t border-[var(--border-subtle)] p-4">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                      {t.transfer.parallelTransfers}
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                      Transferências
                     </label>
-                    <Input
-                      type="number"
-                      min={1}
-                      max={32}
-                      value={transfers}
-                      onChange={(e) => setTransfers(Number(e.target.value))}
-                    />
+                    <Input type="number" min={1} max={64} value={transfers} onChange={(e) => setTransfers(Number(e.target.value))} />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                      {t.transfer.bwLimit}
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                      Checkers
                     </label>
-                    <Input
-                      value={bwlimit}
-                      onChange={(e) => setBwlimit(e.target.value)}
-                      placeholder="Ex: 10M, 500K"
-                    />
+                    <Input type="number" min={1} max={64} value={checkers} onChange={(e) => setCheckers(Number(e.target.value))} />
                   </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                      Buffer (MB)
+                    </label>
+                    <Input type="number" min={4} max={512} value={bufferSizeMb} onChange={(e) => setBufferSizeMb(Number(e.target.value))} />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                      Multi-thread
+                    </label>
+                    <Input type="number" min={0} max={32} value={multiThreadStreams} onChange={(e) => setMultiThreadStreams(Number(e.target.value))} />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                    {t.transfer.bwLimit}
+                  </label>
+                  <Input value={bwlimit} onChange={(e) => setBwlimit(e.target.value)} placeholder="Ex: 50M, 500K (vazio = ilimitado)" />
                 </div>
 
                 {!hasSelectedItems && (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                         {t.transfer.includeFilters}
                       </label>
-                      <Textarea
-                        value={includeText}
-                        onChange={(e) => setIncludeText(e.target.value)}
-                        placeholder={'*.jpg\n*.pdf'}
-                        className="min-h-[70px] font-mono text-xs"
-                      />
+                      <Textarea value={includeText} onChange={(e) => setIncludeText(e.target.value)} placeholder={'*.jpg\n*.pdf'} className="min-h-[66px] font-mono text-xs" />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                         {t.transfer.excludeFilters}
                       </label>
-                      <Textarea
-                        value={excludeText}
-                        onChange={(e) => setExcludeText(e.target.value)}
-                        placeholder={'*.tmp\nnode_modules/**'}
-                        className="min-h-[70px] font-mono text-xs"
-                      />
+                      <Textarea value={excludeText} onChange={(e) => setExcludeText(e.target.value)} placeholder={'*.tmp\nnode_modules/**'} className="min-h-[66px] font-mono text-xs" />
                     </div>
                   </div>
                 )}
 
-                <div className="space-y-2.5 pt-1">
-                  <label className="flex items-center justify-between gap-3 text-xs text-slate-700 dark:text-slate-300">
+                <div className="space-y-2 pt-1">
+                  <label className="flex items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
+                    <span>Usar --fast-list (listagem rápida em memória)</span>
+                    <Switch checked={fastList} onChange={setFastList} />
+                  </label>
+                  <label className="flex items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
                     <span>{t.transfer.ignoreExisting}</span>
                     <Switch checked={ignoreExisting} onChange={setIgnoreExisting} />
                   </label>
-                  <label className="flex items-center justify-between gap-3 text-xs text-slate-700 dark:text-slate-300">
+                  <label className="flex items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
                     <span>{t.transfer.checksum}</span>
                     <Switch checked={checksum} onChange={setChecksum} />
                   </label>

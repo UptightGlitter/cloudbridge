@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Cloud,
   FolderOpen,
@@ -11,38 +11,79 @@ import {
   Moon,
   Menu,
   X,
-  Wifi,
-  WifiOff,
+  Search,
+  Zap,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useEvents } from '../../contexts/EventsContext';
 import { useI18n } from '../../i18n';
+import { formatSpeed } from '../../lib/format';
 import { cn } from '../../lib/utils';
+import { Kbd, SpeedSparkline, StatusDot } from '../ui';
+import { CommandPalette } from './CommandPalette';
 
 export type NavTab = 'remotes' | 'explorer' | 'transfer' | 'queue' | 'schedules' | 'settings';
 
 interface AppLayoutProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
+  onOpenRemote: (remoteName: string) => void;
   children: React.ReactNode;
 }
 
-export function AppLayout({ activeTab, onSelectTab, children }: AppLayoutProps) {
+export function AppLayout({ activeTab, onSelectTab, onOpenRemote, children }: AppLayoutProps) {
   const { user, logout, usingDefaultPassword } = useAuth();
   const { resolvedTheme, setTheme } = useTheme();
-  const { activeCount, connected } = useEvents();
+  const { activeCount, runningCount, aggregateSpeed, speedHistory, connected } = useEvents();
   const { t } = useI18n();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
 
-  const navItems: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
-    { id: 'remotes', label: t.nav.remotes, icon: Cloud },
-    { id: 'explorer', label: t.nav.explorer, icon: FolderOpen },
-    { id: 'transfer', label: t.nav.transfer, icon: ArrowLeftRight },
-    { id: 'queue', label: t.nav.queue, icon: Activity, badge: activeCount > 0 ? activeCount : undefined },
-    { id: 'schedules', label: t.nav.schedules, icon: CalendarClock },
-    { id: 'settings', label: t.nav.settings, icon: Settings },
+  // Global Cmd+K / Ctrl+K shortcut
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((o) => !o);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const navGroups: Array<{
+    label: string;
+    items: Array<{
+      id: NavTab;
+      label: string;
+      icon: React.ComponentType<{ className?: string }>;
+      badge?: number;
+    }>;
+  }> = [
+    {
+      label: 'WORKSPACE',
+      items: [
+        { id: 'remotes', label: t.nav.remotes, icon: Cloud },
+        { id: 'explorer', label: t.nav.explorer, icon: FolderOpen },
+        { id: 'transfer', label: t.nav.transfer, icon: ArrowLeftRight },
+      ],
+    },
+    {
+      label: 'OPERAÇÕES',
+      items: [
+        { id: 'queue', label: t.nav.queue, icon: Activity, badge: activeCount > 0 ? activeCount : undefined },
+        { id: 'schedules', label: t.nav.schedules, icon: CalendarClock },
+      ],
+    },
+    {
+      label: 'SISTEMA',
+      items: [{ id: 'settings', label: t.nav.settings, icon: Settings }],
+    },
   ];
+
+  const currentTabLabel =
+    navGroups.flatMap((g) => g.items).find((i) => i.id === activeTab)?.label || t.appName;
 
   const handleNav = (id: NavTab) => {
     onSelectTab(id);
@@ -50,75 +91,98 @@ export function AppLayout({ activeTab, onSelectTab, children }: AppLayoutProps) 
   };
 
   const sidebarContent = (
-    <div className="flex h-full flex-col">
-      <div className="flex h-16 items-center gap-3 border-b border-slate-200 px-5 dark:border-slate-800">
-        <img src="/icon.svg" alt="CloudBridge" className="h-8 w-8 rounded-lg shadow-xs" />
-        <div className="min-w-0">
-          <div className="text-sm font-bold tracking-tight text-slate-900 dark:text-white">
-            {t.appName}
+    <div className="flex h-full flex-col bg-[var(--bg-surface)]">
+      {/* Brand header */}
+      <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-4">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent-ink)] text-[var(--accent-ink-fg)]">
+            <ArrowLeftRight className="h-3.5 w-3.5" />
           </div>
-          <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-            {t.appTagline}
-          </div>
+          <span className="truncate text-sm font-semibold tracking-tight text-[var(--text-primary)]">
+            CloudBridge
+          </span>
         </div>
+        <span className="font-mono text-[10px] text-[var(--text-muted)]">v1.2</span>
       </div>
 
-      <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleNav(item.id)}
-              className={cn(
-                'flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition-colors cursor-pointer',
-                active
-                  ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100'
-              )}
-            >
-              <span className="flex items-center gap-3">
-                <Icon className={cn('h-4 w-4', active ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400')} />
-                {item.label}
-              </span>
-              {item.badge !== undefined && (
-                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1.5 text-[11px] font-semibold text-white tabular-nums">
-                  {item.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      {/* Grouped Navigation */}
+      <nav className="flex-1 space-y-5 overflow-y-auto px-2.5 py-4">
+        {navGroups.map((group) => (
+          <div key={group.label}>
+            <div className="mb-1.5 px-2.5 font-mono text-[10px] font-medium tracking-wider text-[var(--text-muted)]">
+              {group.label}
+            </div>
+            <div className="space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleNav(item.id)}
+                    className={cn(
+                      'group relative flex w-full items-center justify-between rounded-md px-2.5 py-2 text-[13px] font-medium transition-colors cursor-pointer',
+                      active
+                        ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                    )}
+                  >
+                    {active && (
+                      <span className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-emerald-500" />
+                    )}
+                    <span className="flex items-center gap-2.5">
+                      <Icon
+                        className={cn(
+                          'h-4 w-4 transition-colors',
+                          active ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]'
+                        )}
+                      />
+                      {item.label}
+                    </span>
+                    {item.badge !== undefined && (
+                      <span className="inline-flex h-5 min-w-5 items-center justify-center rounded bg-emerald-500/15 px-1.5 font-mono text-[11px] font-semibold text-emerald-500 tabular-nums">
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
       </nav>
 
-      <div className="border-t border-slate-200 p-3 space-y-2 dark:border-slate-800">
-        <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/60">
-          <span className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
-            {connected ? (
-              <Wifi className="h-3.5 w-3.5 text-emerald-500" />
-            ) : (
-              <WifiOff className="h-3.5 w-3.5 text-amber-500" />
-            )}
-            {connected ? 'Tempo real ativo' : 'Reconectando...'}
-          </span>
-          <button
-            type="button"
-            onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
-            title="Alternar tema"
-            className="rounded-md p-1 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-white cursor-pointer"
-          >
-            {resolvedTheme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-          </button>
-        </div>
+      {/* Live Transfer Telemetry Mini-Widget */}
+      <div className="border-t border-[var(--border-subtle)] p-3 space-y-2.5">
+        <button
+          type="button"
+          onClick={() => handleNav('queue')}
+          className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-left transition-colors hover:border-[var(--border-strong)] cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="flex items-center gap-1.5 font-mono text-[var(--text-secondary)]">
+              <StatusDot state={runningCount > 0 ? 'ok' : connected ? 'idle' : 'warn'} pulse={runningCount > 0} />
+              {runningCount > 0 ? `${runningCount} ativa(s)` : connected ? 'Engine ociosa' : 'Reconectando'}
+            </span>
+            <span className="font-mono text-[11px] font-semibold text-[var(--text-primary)] tabular-nums">
+              {formatSpeed(aggregateSpeed)}
+            </span>
+          </div>
+          {runningCount > 0 && (
+            <div className="mt-2">
+              <SpeedSparkline data={speedHistory} height={26} />
+            </div>
+          )}
+        </button>
 
-        <div className="flex items-center justify-between px-2 py-1">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white uppercase">
+        {/* User footer */}
+        <div className="flex items-center justify-between px-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[var(--border-strong)] bg-[var(--bg-subtle)] font-mono text-[10px] font-semibold uppercase text-[var(--text-primary)]">
               {user?.username?.slice(0, 2) || 'AD'}
             </div>
-            <span className="truncate text-xs font-medium text-slate-700 dark:text-slate-200">
+            <span className="truncate text-xs font-medium text-[var(--text-secondary)]">
               {user?.username}
             </span>
           </div>
@@ -126,7 +190,7 @@ export function AppLayout({ activeTab, onSelectTab, children }: AppLayoutProps) 
             type="button"
             onClick={() => void logout()}
             title={t.nav.logout}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-slate-500 hover:bg-red-50 hover:text-red-600 dark:text-slate-400 dark:hover:bg-red-950/50 dark:hover:text-red-400 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--text-muted)] hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5" />
             {t.nav.logout}
@@ -137,29 +201,29 @@ export function AppLayout({ activeTab, onSelectTab, children }: AppLayoutProps) 
   );
 
   return (
-    <div className="flex h-screen overflow-hidden bg-slate-50 dark:bg-slate-950">
-      {/* Desktop sidebar */}
-      <aside className="hidden w-64 shrink-0 border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:block">
+    <div className="flex h-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      {/* Desktop Sidebar */}
+      <aside className="hidden w-[228px] shrink-0 border-r border-[var(--border-subtle)] lg:block">
         {sidebarContent}
       </aside>
 
-      {/* Mobile drawer */}
+      {/* Mobile Drawer */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-50 flex bg-slate-950/60 backdrop-blur-xs lg:hidden"
+          className="fixed inset-0 z-50 flex bg-black/70 backdrop-blur-[2px] lg:hidden"
           onClick={() => setMobileOpen(false)}
         >
           <aside
-            className="w-64 bg-white shadow-2xl dark:bg-slate-900"
+            className="w-64 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex justify-end p-2 lg:hidden">
+            <div className="flex h-12 items-center justify-end border-b border-[var(--border-subtle)] px-3">
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
               >
-                <X className="h-5 w-5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
             <div className="h-[calc(100%-3rem)]">{sidebarContent}</div>
@@ -167,35 +231,63 @@ export function AppLayout({ activeTab, onSelectTab, children }: AppLayoutProps) 
         </div>
       )}
 
-      {/* Main area */}
+      {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Mobile header */}
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 dark:border-slate-800 dark:bg-slate-900 lg:hidden">
-          <div className="flex items-center gap-2.5">
+        {/* Crisp Top Utility Bar (CortexUI / ui-kit.ai workbench chrome) */}
+        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="rounded-md p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] lg:hidden"
             >
-              <Menu className="h-5 w-5" />
+              <Menu className="h-4 w-4" />
             </button>
-            <img src="/icon.svg" alt="CloudBridge" className="h-6 w-6 rounded-md" />
-            <span className="text-sm font-bold text-slate-900 dark:text-white">{t.appName}</span>
+            <div className="flex items-center gap-2 text-xs">
+              <span className="hidden font-mono text-[var(--text-muted)] sm:inline">cloudbridge</span>
+              <span className="hidden text-[var(--text-muted)] sm:inline">/</span>
+              <span className="truncate font-semibold text-[var(--text-primary)]">{currentTabLabel}</span>
+            </div>
           </div>
-          {activeCount > 0 && (
+
+          <div className="flex items-center gap-2">
+            {/* Command Palette Trigger */}
             <button
               type="button"
-              onClick={() => onSelectTab('queue')}
-              className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
+              onClick={() => setCmdOpen(true)}
+              className="flex h-8 items-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-secondary)] cursor-pointer"
             >
-              <Activity className="h-3.5 w-3.5 animate-pulse" />
-              {activeCount}
+              <Search className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Buscar ou navegar...</span>
+              <Kbd className="hidden sm:inline-flex">⌘K</Kbd>
             </button>
-          )}
+
+            {/* Live Speed Pill when transferring */}
+            {runningCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onSelectTab('queue')}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2.5 font-mono text-xs font-medium text-emerald-500 tabular-nums cursor-pointer"
+              >
+                <Zap className="h-3.5 w-3.5" />
+                {formatSpeed(aggregateSpeed)}
+              </button>
+            )}
+
+            {/* Theme toggle */}
+            <button
+              type="button"
+              onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+              title="Alternar tema"
+              className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              {resolvedTheme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            </button>
+          </div>
         </header>
 
         {usingDefaultPassword && (
-          <div className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+          <div className="flex items-center justify-between gap-3 border-b border-amber-500/25 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-500">
             <span>{t.login.defaultPasswordWarning}</span>
             <button
               type="button"
@@ -207,8 +299,15 @@ export function AppLayout({ activeTab, onSelectTab, children }: AppLayoutProps) 
           </div>
         )}
 
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6">{children}</main>
+        <main className="flex-1 overflow-y-auto px-4 py-5 sm:px-6">{children}</main>
       </div>
+
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        onSelectTab={onSelectTab}
+        onOpenRemote={onOpenRemote}
+      />
     </div>
   );
 }

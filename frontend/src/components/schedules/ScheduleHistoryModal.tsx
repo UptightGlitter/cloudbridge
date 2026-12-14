@@ -43,16 +43,16 @@ export function ScheduleHistoryModal({ open, onClose, schedule }: ScheduleHistor
       }
     >
       {loading ? (
-        <div className="flex items-center justify-center gap-2 py-10 text-sm text-slate-500">
-          <Loader2 className="h-5 w-5 animate-spin" />
+        <div className="flex items-center justify-center gap-2 py-10 text-sm text-[var(--text-muted)]">
+          <Loader2 className="h-4 w-4 animate-spin" />
           Carregando execuções...
         </div>
       ) : runs.length === 0 ? (
-        <div className="py-10 text-center text-sm text-slate-500">
+        <div className="py-10 text-center text-sm text-[var(--text-muted)]">
           Este agendamento ainda não foi executado nenhuma vez.
         </div>
       ) : (
-        <div className="divide-y divide-slate-100 dark:divide-slate-800">
+        <div className="divide-y divide-[var(--border-subtle)]">
           {runs.map((run) => (
             <div key={run.id} className="flex flex-col gap-1.5 py-3 text-xs">
               <div className="flex items-center justify-between gap-2">
@@ -73,15 +73,15 @@ export function ScheduleHistoryModal({ open, onClose, schedule }: ScheduleHistor
                       {run.status === 'canceled' ? 'Cancelada' : 'Falhou'}
                     </Badge>
                   )}
-                  <span className="inline-flex items-center gap-1 text-slate-500 tabular-nums">
+                  <span className="inline-flex items-center gap-1 font-mono text-[var(--text-muted)] tabular-nums">
                     <Clock className="h-3 w-3" />
                     {formatDateTime(run.startedAt, language)}
                   </span>
                 </div>
-                {run.summary && <span className="text-slate-600 dark:text-slate-300">{run.summary}</span>}
+                {run.summary && <span className="text-[var(--text-secondary)]">{run.summary}</span>}
               </div>
               {run.errorMessage && (
-                <p className="rounded-lg bg-red-50 px-2.5 py-1.5 font-mono text-[11px] text-red-700 dark:bg-red-950/40 dark:text-red-300">
+                <p className="rounded-md border border-[var(--signal-danger)]/30 bg-[var(--signal-danger-bg)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--signal-danger)]">
                   {run.errorMessage}
                 </p>
               )}

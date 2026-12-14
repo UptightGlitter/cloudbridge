@@ -232,10 +232,10 @@ export function RemoteWizardModal({
                 type="button"
                 onClick={() => setCategory(key)}
                 className={cn(
-                  'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
+                  'rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer',
                   category === key
-                    ? 'bg-blue-600 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                    ? 'bg-[var(--accent-ink)] text-[var(--accent-ink-fg)]'
+                    : 'border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                 )}
               >
                 {label}
@@ -243,28 +243,28 @@ export function RemoteWizardModal({
             ))}
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {filteredProviders.map((provider) => (
               <button
                 key={provider.id}
                 type="button"
                 onClick={() => handleChooseProvider(provider)}
-                className="group flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-all hover:border-blue-400 hover:shadow-sm dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-blue-500 cursor-pointer"
+                className="group flex items-start gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
                 <div
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white shadow-xs"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-white"
                   style={{ backgroundColor: provider.color }}
                 >
                   <CategoryIcon cat={provider.category} />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold text-slate-900 group-hover:text-blue-600 dark:text-slate-100 dark:group-hover:text-blue-400">
+                    <span className="text-sm font-semibold text-[var(--text-primary)]">
                       {provider.name}
                     </span>
                     {provider.oauth && <Badge variant="blue">OAuth</Badge>}
                   </div>
-                  <p className="mt-0.5 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
+                  <p className="mt-0.5 line-clamp-2 text-xs text-[var(--text-muted)]">
                     {provider.description}
                   </p>
                 </div>
@@ -277,7 +277,7 @@ export function RemoteWizardModal({
           <form id="remote-config-form" onSubmit={handleSave} className="space-y-4">
             {!isEdit && (
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
                   Nome da Nuvem *
                 </label>
                 <Input
@@ -287,7 +287,7 @@ export function RemoteWizardModal({
                   pattern="^[a-zA-Z0-9._-]+$"
                   required
                 />
-                <p className="mt-1 text-[11px] text-slate-500">
+                <p className="mt-1 text-[11px] text-[var(--text-muted)]">
                   Use apenas letras, números, hífen (-), ponto (.) ou sublinhado (_), sem espaços.
                 </p>
               </div>
@@ -295,22 +295,22 @@ export function RemoteWizardModal({
 
             {/* Headless Docker OAuth Assistant */}
             {selectedProvider.oauth && (
-              <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4 dark:border-blue-900/60 dark:bg-blue-950/30">
-                <div className="flex items-center justify-between gap-2 mb-2.5">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-blue-900 dark:text-blue-200">
-                    <KeyRound className="h-4 w-4" />
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5">
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+                    <KeyRound className="h-3.5 w-3.5 text-[var(--signal-info)]" />
                     Autorização OAuth em Servidor Docker (Headless)
                   </div>
                   {selectedProvider.supportsCustomOAuthUrl && (
-                    <div className="flex rounded-lg bg-white/80 p-0.5 text-[11px] dark:bg-slate-900">
+                    <div className="flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-[11px]">
                       <button
                         type="button"
                         onClick={() => setOauthTab('authorize')}
                         className={cn(
-                          'rounded-md px-2 py-1 font-medium cursor-pointer',
+                          'rounded px-2 py-1 font-medium transition-colors cursor-pointer',
                           oauthTab === 'authorize'
-                            ? 'bg-blue-600 text-white'
-                            : 'text-slate-600 dark:text-slate-300'
+                            ? 'bg-[var(--accent-ink)] text-[var(--accent-ink-fg)]'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                         )}
                       >
                         Via rclone authorize
@@ -319,10 +319,10 @@ export function RemoteWizardModal({
                         type="button"
                         onClick={() => setOauthTab('custom')}
                         className={cn(
-                          'rounded-md px-2 py-1 font-medium cursor-pointer',
+                          'rounded px-2 py-1 font-medium transition-colors cursor-pointer',
                           oauthTab === 'custom'
-                            ? 'bg-blue-600 text-white'
-                            : 'text-slate-600 dark:text-slate-300'
+                            ? 'bg-[var(--accent-ink)] text-[var(--accent-ink-fg)]'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                         )}
                       >
                         URL OAuth Própria
@@ -332,15 +332,15 @@ export function RemoteWizardModal({
                 </div>
 
                 {oauthTab === 'authorize' ? (
-                  <div className="space-y-2 text-xs text-blue-900/85 dark:text-blue-200/85">
+                  <div className="space-y-2 text-xs text-[var(--text-secondary)]">
                     <p>
                       Como o Docker roda sem navegador local, execute o comando abaixo em qualquer
                       computador com o rclone instalado, faça login no navegador e cole o{' '}
-                      <strong>Token JSON</strong> gerado no campo abaixo:
+                      <strong className="text-[var(--text-primary)]">Token JSON</strong> gerado no campo abaixo:
                     </p>
-                    <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-900 px-3 py-2 font-mono text-xs text-emerald-300">
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[#09090b] px-3 py-2 font-mono text-xs text-emerald-400">
                       <span className="flex items-center gap-2 truncate">
-                        <Terminal className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <Terminal className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
                         {selectedProvider.oauthAuthorizeCmd}
                       </span>
                       <button
@@ -348,7 +348,7 @@ export function RemoteWizardModal({
                         onClick={() =>
                           void handleCopyCommand(selectedProvider.oauthAuthorizeCmd || '')
                         }
-                        className="inline-flex shrink-0 items-center gap-1 rounded-md bg-slate-800 px-2 py-1 text-[11px] text-white hover:bg-slate-700 cursor-pointer"
+                        className="inline-flex shrink-0 items-center gap-1 rounded border border-white/10 bg-white/10 px-2 py-1 text-[11px] text-zinc-100 hover:bg-white/20 cursor-pointer"
                       >
                         {copiedCmd ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
                         {copiedCmd ? 'Copiado' : 'Copiar'}
@@ -356,10 +356,10 @@ export function RemoteWizardModal({
                     </div>
                   </div>
                 ) : (
-                  <div className="space-y-2.5 text-xs text-blue-900/90 dark:text-blue-200">
+                  <div className="space-y-2.5 text-xs text-[var(--text-secondary)]">
                     <p>
-                      Se você tem seu próprio <strong>Client ID</strong> e{' '}
-                      <strong>Client Secret</strong>, preencha-os abaixo, gere a URL de autorização e
+                      Se você tem seu próprio <strong className="text-[var(--text-primary)]">Client ID</strong> e{' '}
+                      <strong className="text-[var(--text-primary)]">Client Secret</strong>, preencha-os abaixo, gere a URL de autorização e
                       cole o código retornado:
                     </p>
                     <div className="flex gap-2">
@@ -374,12 +374,12 @@ export function RemoteWizardModal({
                       </Button>
                     </div>
                     {authUrl && (
-                      <div className="space-y-2 rounded-lg border border-blue-200 bg-white p-2.5 dark:border-blue-900 dark:bg-slate-900">
+                      <div className="space-y-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5">
                         <a
                           href={authUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 font-medium text-blue-600 hover:underline dark:text-blue-400"
+                          className="inline-flex items-center gap-1.5 font-medium text-[var(--signal-info)] hover:underline"
                         >
                           <ExternalLink className="h-3.5 w-3.5" />
                           1. Abrir página de autorização no navegador
@@ -417,11 +417,11 @@ export function RemoteWizardModal({
                 return (
                   <div key={field.key}>
                     <div className="mb-1 flex items-center justify-between gap-2">
-                      <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      <label className="text-xs font-medium text-[var(--text-secondary)]">
                         {field.label} {field.required && !isAlreadyConfiguredSecret ? '*' : ''}
                       </label>
                       {isAlreadyConfiguredSecret && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
+                        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--signal-ok)]">
                           <ShieldCheck className="h-3.5 w-3.5" />
                           Configurado (deixe em branco para manter)
                         </span>
@@ -447,7 +447,7 @@ export function RemoteWizardModal({
                             setValues((prev) => ({ ...prev, [field.key]: checked ? 'true' : 'false' }))
                           }
                         />
-                        <span className="text-xs text-slate-500">
+                        <span className="text-xs text-[var(--text-muted)]">
                           {val === 'true' ? 'Ativado' : 'Desativado'}
                         </span>
                       </div>
@@ -479,7 +479,7 @@ export function RemoteWizardModal({
                     )}
 
                     {field.help && (
-                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{field.help}</p>
+                      <p className="mt-1 text-[11px] text-[var(--text-muted)]">{field.help}</p>
                     )}
                   </div>
                 );
