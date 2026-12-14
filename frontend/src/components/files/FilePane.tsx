@@ -1,0 +1,1028 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Folder,
+  File,
+  Image as ImageIcon,
+  Film,
+  Music,
+  FileText,
+  FileCode,
+  ChevronRight,
+  ArrowUp,
+  RefreshCw,
+  FolderPlus,
+  Upload,
+  LayoutGrid,
+  List as ListIcon,
+  Search,
+  Trash2,
+  Pencil,
+  Download,
+  Eye,
+  Link2,
+  Copy,
+  MoveRight,
+  ArrowUpDown,
+  Loader2,
+  Home,
+  Cloud,
+} from 'lucide-react';
+import { api } from '../../lib/api';
+import type { FileItem, RemoteInfo, TransferItemRef } from '../../types';
+import { useI18n } from '../../i18n';
+import { useToast } from '../../contexts/ToastContext';
+import {
+  buildContentUrl,
+  cn,
+  getParentPath,
+  getPreviewCategory,
+  joinRemotePath,
+} from '../../lib/utils';
+import { formatBytes, formatDateTime } from '../../lib/format';
+import { Button, ConfirmDialog, Input, Modal, ProgressBar, Select } from '../ui';
+import { FilePreviewModal } from './FilePreviewModal';
+import { PublicLinkModal } from './PublicLinkModal';
+
+export interface CrossPaneDragPayload {
+  sourcePaneId: string;
+  srcRemote: string;
+  srcPath: string;
+  items: TransferItemRef[];
+}
+
+interface FilePaneProps {
+  paneId: string;
+  remotes: RemoteInfo[];
+  remote: string;
+  path: string;
+  onRemoteChange: (remote: string) => void;
+  onPathChange: (path: string) => void;
+  selectedItems: FileItem[];
+  onSelectionChange: (items: FileItem[]) => void;
+  compact?: boolean;
+  refreshSignal?: number;
+  onDropFromOtherPane?: (payload: CrossPaneDragPayload, dstRemote: string, dstPath: string) => void;
+  onRequestTransfer?: (mode: 'copy' | 'move', items: FileItem[]) => void;
+}
+
+type SortField = 'name' | 'size' | 'modTime' | 'type';
+
+export function FilePane({
+  paneId,
+  remotes,
+  remote,
+  path,
+  onRemoteChange,
+  onPathChange,
+  selectedItems,
+  onSelectionChange,
+  compact = false,
+  refreshSignal = 0,
+  onDropFromOtherPane,
+  onRequestTransfer,
+}: FilePaneProps) {
+  const { t, language } = useI18n();
+  const { toast } = useToast();
+
+  const [items, setItems] = useState<FileItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
+  const [sortField, setSortField] = useState<SortField>('name');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [filterText, setFilterText] = useState('');
+  const [isRecursiveSearch, setIsRecursiveSearch] = useState(false);
+  const [searchResults, setSearchResults] = useState<FileItem[] | null>(null);
+
+  const [lastClickedIdx, setLastClickedIdx] = useState<number | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [isDragOver, setIsDragOver] = useState<'none' | 'os' | 'pane'>('none');
+
+  // Modals
+  const [mkdirOpen, setMkdirOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [renameTarget, setRenameTarget] = useState<FileItem | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);
+  const [previewFile, setPreviewFile] = useState<FileItem | null>(null);
+  const [publicLinkTarget, setPublicLinkTarget] = useState<FileItem | null>(null);
+
+  // Right-click context menu
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    item: FileItem;
+  } | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const selectedPaths = useMemo(() => new Set(selectedItems.map((i) => i.path)), [selectedItems]);
+
+  const loadFiles = useCallback(async () => {
+    if (!remote) {
+      setItems([]);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    setSearchResults(null);
+    setIsRecursiveSearch(false);
+    try {
+      const res = await api.listFiles(remote, path);
+      setItems(res.items);
+      onSelectionChange([]);
+      setLastClickedIdx(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao listar arquivos.');
+      setItems([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [remote, path, onSelectionChange]);
+
+  useEffect(() => {
+    void loadFiles();
+  }, [loadFiles, refreshSignal]);
+
+  // Close context menu on global click
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    window.addEventListener('click', close);
+    window.addEventListener('contextmenu', close);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('contextmenu', close);
+    };
+  }, [contextMenu]);
+
+  const handleRecursiveSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!remote || !filterText.trim()) {
+      setSearchResults(null);
+      setIsRecursiveSearch(false);
+      return;
+    }
+    setLoading(true);
+    setIsRecursiveSearch(true);
+    try {
+      const res = await api.searchFiles(remote, path, filterText.trim());
+      setSearchResults(res.items);
+    } catch (err) {
+      toast({ title: err instanceof Error ? err.message : 'Erro na busca.', variant: 'error' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const displayedItems = useMemo(() => {
+    const base = searchResults ?? items;
+    const filtered =
+      !searchResults && filterText.trim()
+        ? base.filter((i) => i.name.toLowerCase().includes(filterText.trim().toLowerCase()))
+        : base;
+
+    return [...filtered].sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      let cmp = 0;
+      if (sortField === 'name') cmp = a.name.localeCompare(b.name, undefined, { numeric: true });
+      else if (sortField === 'size') cmp = a.size - b.size;
+      else if (sortField === 'modTime') cmp = (Date.parse(a.modTime) || 0) - (Date.parse(b.modTime) || 0);
+      else if (sortField === 'type') cmp = a.mimeType.localeCompare(b.mimeType);
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [items, searchResults, filterText, sortField, sortDir]);
+
+  const toggleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      setSortDir('asc');
+    }
+  };
+
+  const handleRowClick = (item: FileItem, idx: number, e: React.MouseEvent) => {
+    if (e.shiftKey && lastClickedIdx !== null) {
+      const start = Math.min(lastClickedIdx, idx);
+      const end = Math.max(lastClickedIdx, idx);
+      const range = displayedItems.slice(start, end + 1);
+      const merged = new Map(selectedItems.map((i) => [i.path, i]));
+      for (const r of range) merged.set(r.path, r);
+      onSelectionChange(Array.from(merged.values()));
+    } else if (e.ctrlKey || e.metaKey) {
+      if (selectedPaths.has(item.path)) {
+        onSelectionChange(selectedItems.filter((i) => i.path !== item.path));
+      } else {
+        onSelectionChange([...selectedItems, item]);
+      }
+      setLastClickedIdx(idx);
+    } else {
+      onSelectionChange([item]);
+      setLastClickedIdx(idx);
+    }
+  };
+
+  const toggleCheckbox = (item: FileItem, idx: number, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (e.shiftKey && lastClickedIdx !== null) {
+      const start = Math.min(lastClickedIdx, idx);
+      const end = Math.max(lastClickedIdx, idx);
+      const range = displayedItems.slice(start, end + 1);
+      const merged = new Map(selectedItems.map((i) => [i.path, i]));
+      for (const r of range) merged.set(r.path, r);
+      onSelectionChange(Array.from(merged.values()));
+      return;
+    }
+    if (selectedPaths.has(item.path)) {
+      onSelectionChange(selectedItems.filter((i) => i.path !== item.path));
+    } else {
+      onSelectionChange([...selectedItems, item]);
+    }
+    setLastClickedIdx(idx);
+  };
+
+  const handleOpenItem = (item: FileItem) => {
+    if (item.isDir) {
+      setFilterText('');
+      setSearchResults(null);
+      onPathChange(item.path);
+    } else {
+      setPreviewFile(item);
+    }
+  };
+
+  const handleUploadFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (!remote || files.length === 0) return;
+    setUploadProgress(0);
+    try {
+      await api.uploadFiles(remote, path, files, (pct) => setUploadProgress(pct));
+      toast({
+        title: `${files.length} arquivo(s) enviado(s) com sucesso!`,
+        variant: 'success',
+      });
+      await loadFiles();
+    } catch (err) {
+      toast({ title: err instanceof Error ? err.message : 'Erro no upload.', variant: 'error' });
+    } finally {
+      setUploadProgress(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleMkdir = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!remote || !newFolderName.trim()) return;
+    setBusyAction(true);
+    try {
+      const target = joinRemotePath(path, newFolderName.trim());
+      await api.mkdir(remote, target);
+      toast({ title: `Pasta "${newFolderName.trim()}" criada!`, variant: 'success' });
+      setNewFolderName('');
+      setMkdirOpen(false);
+      await loadFiles();
+    } catch (err) {
+      toast({ title: err instanceof Error ? err.message : 'Erro ao criar pasta.', variant: 'error' });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleRename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!remote || !renameTarget || !renameValue.trim()) return;
+    setBusyAction(true);
+    try {
+      await api.renameFile(remote, renameTarget.path, renameValue.trim(), renameTarget.isDir);
+      toast({ title: 'Renomeado com sucesso!', variant: 'success' });
+      setRenameTarget(null);
+      await loadFiles();
+    } catch (err) {
+      toast({ title: err instanceof Error ? err.message : 'Erro ao renomear.', variant: 'error' });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleDeleteSelected = async () => {
+    if (!remote || selectedItems.length === 0) return;
+    setBusyAction(true);
+    try {
+      await api.deleteFiles(
+        remote,
+        selectedItems.map((i) => ({ path: i.path, isDir: i.isDir }))
+      );
+      toast({ title: `${selectedItems.length} item(ns) excluído(s).`, variant: 'success' });
+      setDeleteConfirmOpen(false);
+      await loadFiles();
+    } catch (err) {
+      toast({ title: err instanceof Error ? err.message : 'Erro ao excluir.', variant: 'error' });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  // Keyboard shortcuts when pane has focus
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      onSelectionChange(displayedItems);
+    } else if (e.key === 'Escape') {
+      onSelectionChange([]);
+      setContextMenu(null);
+    } else if (e.key === 'Delete' && selectedItems.length > 0) {
+      e.preventDefault();
+      setDeleteConfirmOpen(true);
+    } else if (e.key === 'F2' && selectedItems.length === 1) {
+      e.preventDefault();
+      setRenameTarget(selectedItems[0]);
+      setRenameValue(selectedItems[0].name);
+    } else if (e.key === 'Enter' && selectedItems.length === 1) {
+      e.preventDefault();
+      handleOpenItem(selectedItems[0]);
+    } else if (e.key === 'Backspace' && path) {
+      e.preventDefault();
+      onPathChange(getParentPath(path));
+    }
+  };
+
+  // Drag & drop (both OS upload and cross-pane cloud transfer)
+  const handleItemDragStart = (e: React.DragEvent, item: FileItem) => {
+    const dragItems = selectedPaths.has(item.path) ? selectedItems : [item];
+    const payload: CrossPaneDragPayload = {
+      sourcePaneId: paneId,
+      srcRemote: remote,
+      srcPath: path,
+      items: dragItems.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir })),
+    };
+    e.dataTransfer.setData('application/x-cloudbridge-items', JSON.stringify(payload));
+    e.dataTransfer.effectAllowed = 'copyMove';
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (e.dataTransfer.types.includes('application/x-cloudbridge-items')) {
+      setIsDragOver('pane');
+      e.dataTransfer.dropEffect = 'copy';
+    } else if (e.dataTransfer.types.includes('Files')) {
+      setIsDragOver('os');
+      e.dataTransfer.dropEffect = 'copy';
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOver('none');
+
+    const rawCross = e.dataTransfer.getData('application/x-cloudbridge-items');
+    if (rawCross && onDropFromOtherPane && remote) {
+      try {
+        const payload = JSON.parse(rawCross) as CrossPaneDragPayload;
+        if (payload.sourcePaneId !== paneId) {
+          onDropFromOtherPane(payload, remote, path);
+        }
+      } catch {
+        // ignore invalid drag data
+      }
+      return;
+    }
+
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      void handleUploadFiles(e.dataTransfer.files);
+    }
+  };
+
+  const handleContextMenu = (e: React.MouseEvent, item: FileItem) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!selectedPaths.has(item.path)) {
+      onSelectionChange([item]);
+    }
+    const x = Math.min(e.clientX, window.innerWidth - 210);
+    const y = Math.min(e.clientY, window.innerHeight - 280);
+    setContextMenu({ x, y, item });
+  };
+
+  const renderIcon = (item: FileItem) => {
+    if (item.isDir) return <Folder className="h-4 w-4 shrink-0 fill-amber-400/20 text-amber-500" />;
+    const cat = getPreviewCategory(item.name, item.mimeType);
+    if (cat === 'image') return <ImageIcon className="h-4 w-4 shrink-0 text-emerald-500" />;
+    if (cat === 'video') return <Film className="h-4 w-4 shrink-0 text-purple-500" />;
+    if (cat === 'audio') return <Music className="h-4 w-4 shrink-0 text-pink-500" />;
+    if (cat === 'pdf') return <FileText className="h-4 w-4 shrink-0 text-red-500" />;
+    if (cat === 'text') return <FileCode className="h-4 w-4 shrink-0 text-blue-500" />;
+    return <File className="h-4 w-4 shrink-0 text-slate-400" />;
+  };
+
+  const breadcrumbs = path ? path.split('/').filter(Boolean) : [];
+  const allSelected = displayedItems.length > 0 && selectedItems.length === displayedItems.length;
+
+  return (
+    <div
+      ref={containerRef}
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
+      onDragOver={handleDragOver}
+      onDragLeave={() => setIsDragOver('none')}
+      onDrop={handleDrop}
+      className={cn(
+        'relative flex h-full flex-col overflow-hidden rounded-xl border bg-white shadow-xs outline-none transition-colors dark:bg-slate-900',
+        isDragOver === 'pane'
+          ? 'border-blue-500 ring-2 ring-blue-500/30'
+          : isDragOver === 'os'
+            ? 'border-emerald-500 ring-2 ring-emerald-500/30'
+            : 'border-slate-200 dark:border-slate-800'
+      )}
+    >
+      {/* Drag overlay */}
+      {isDragOver !== 'none' && (
+        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-blue-600/10 backdrop-blur-[1px]">
+          <div className="rounded-xl border border-blue-400 bg-white/95 px-5 py-3 text-sm font-semibold text-blue-700 shadow-lg dark:bg-slate-900/95 dark:text-blue-300">
+            {isDragOver === 'pane' ? t.transfer.dropHint : t.explorer.dropToUpload}
+          </div>
+        </div>
+      )}
+
+      {/* Top header: remote selector + primary actions */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-2.5 dark:border-slate-800">
+        <div className="flex min-w-[160px] flex-1 items-center gap-2">
+          <Cloud className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+          <Select
+            value={remote}
+            onChange={(e) => {
+              onRemoteChange(e.target.value);
+              onPathChange('');
+            }}
+            className="h-8 text-xs font-medium"
+          >
+            <option value="">{t.common.selectCloud}</option>
+            {remotes.map((r) => (
+              <option key={r.name} value={r.name}>
+                {r.name} ({r.provider})
+              </option>
+            ))}
+          </Select>
+        </div>
+
+        <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            title={t.common.upload}
+            disabled={!remote}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Upload className="h-4 w-4" />
+          </Button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => e.target.files && void handleUploadFiles(e.target.files)}
+          />
+          <Button
+            variant="ghost"
+            size="icon"
+            title={t.common.newFolder}
+            disabled={!remote}
+            onClick={() => setMkdirOpen(true)}
+          >
+            <FolderPlus className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            title={t.common.refresh}
+            disabled={!remote || loading}
+            onClick={() => void loadFiles()}
+          >
+            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+          </Button>
+          <div className="mx-0.5 h-5 w-px bg-slate-200 dark:bg-slate-700" />
+          <Button
+            variant={viewMode === 'list' ? 'secondary' : 'ghost'}
+            size="icon"
+            title={t.explorer.listView}
+            onClick={() => setViewMode('list')}
+          >
+            <ListIcon className="h-4 w-4" />
+          </Button>
+          <Button
+            variant={viewMode === 'grid' ? 'secondary' : 'ghost'}
+            size="icon"
+            title={t.explorer.gridView}
+            onClick={() => setViewMode('grid')}
+          >
+            <LayoutGrid className="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+
+      {/* Breadcrumb + Search bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-3 py-2 dark:border-slate-800/80 dark:bg-slate-900/60">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-xs">
+          <button
+            type="button"
+            disabled={!remote || !path}
+            onClick={() => onPathChange(getParentPath(path))}
+            title="Pasta anterior"
+            className="rounded-md p-1 text-slate-500 hover:bg-slate-200/70 disabled:opacity-30 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <ArrowUp className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            disabled={!remote}
+            onClick={() => onPathChange('')}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 font-medium text-slate-700 hover:bg-slate-200/70 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <Home className="h-3.5 w-3.5" />
+            {remote || t.common.root}
+          </button>
+
+          {breadcrumbs.map((seg, idx) => {
+            const segPath = breadcrumbs.slice(0, idx + 1).join('/');
+            return (
+              <React.Fragment key={segPath}>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                <button
+                  type="button"
+                  onClick={() => onPathChange(segPath)}
+                  className="max-w-[140px] truncate rounded-md px-1.5 py-1 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  {seg}
+                </button>
+              </React.Fragment>
+            );
+          })}
+        </div>
+
+        <form onSubmit={handleRecursiveSearch} className="flex items-center gap-1">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+            <Input
+              value={filterText}
+              onChange={(e) => {
+                setFilterText(e.target.value);
+                if (!e.target.value) {
+                  setSearchResults(null);
+                  setIsRecursiveSearch(false);
+                }
+              }}
+              placeholder={t.explorer.searchPlaceholder}
+              className={cn('h-7 pl-8 text-xs', compact ? 'w-36' : 'w-44 sm:w-56')}
+            />
+          </div>
+          {filterText.trim() && (
+            <Button type="submit" size="xs" variant="secondary" title={t.explorer.recursiveSearch}>
+              Subpastas
+            </Button>
+          )}
+        </form>
+      </div>
+
+      {/* Upload progress bar */}
+      {uploadProgress !== null && (
+        <div className="border-b border-blue-100 bg-blue-50/70 px-3 py-2 dark:border-blue-900/50 dark:bg-blue-950/30">
+          <div className="mb-1 flex items-center justify-between text-xs font-medium text-blue-700 dark:text-blue-300">
+            <span>Enviando arquivos...</span>
+            <span className="tabular-nums">{uploadProgress}%</span>
+          </div>
+          <ProgressBar value={uploadProgress} color="blue" />
+        </div>
+      )}
+
+      {/* Selection Action Bar */}
+      {selectedItems.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-200 bg-blue-50/80 px-3 py-1.5 text-xs dark:border-blue-900/50 dark:bg-blue-950/40">
+          <span className="font-semibold text-blue-800 dark:text-blue-200">
+            {t.explorer.selectedCount.replace('{count}', String(selectedItems.length))}
+          </span>
+          <div className="flex flex-wrap items-center gap-1">
+            {selectedItems.length === 1 && !selectedItems[0].isDir && (
+              <>
+                <Button size="xs" variant="ghost" onClick={() => setPreviewFile(selectedItems[0])}>
+                  <Eye className="h-3.5 w-3.5" />
+                  {!compact && t.common.preview}
+                </Button>
+                <a
+                  href={buildContentUrl(remote, selectedItems[0].path, true)}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {!compact && t.common.download}
+                </a>
+              </>
+            )}
+            {selectedItems.length === 1 && (
+              <>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    setRenameTarget(selectedItems[0]);
+                    setRenameValue(selectedItems[0].name);
+                  }}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  {!compact && t.common.rename}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => setPublicLinkTarget(selectedItems[0])}
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                  {!compact && t.common.publicLink}
+                </Button>
+              </>
+            )}
+            {onRequestTransfer && (
+              <>
+                <Button size="xs" variant="ghost" onClick={() => onRequestTransfer('copy', selectedItems)}>
+                  <Copy className="h-3.5 w-3.5" />
+                  {t.common.copy}
+                </Button>
+                <Button size="xs" variant="ghost" onClick={() => onRequestTransfer('move', selectedItems)}>
+                  <MoveRight className="h-3.5 w-3.5" />
+                  {t.common.move}
+                </Button>
+              </>
+            )}
+            <Button
+              size="xs"
+              variant="ghost"
+              className="text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-950/50"
+              onClick={() => setDeleteConfirmOpen(true)}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {!compact && t.common.delete}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <div className="flex-1 overflow-auto">
+        {!remote ? (
+          <div className="flex h-full flex-col items-center justify-center p-8 text-center text-sm text-slate-500">
+            <Cloud className="mb-2 h-10 w-10 text-slate-300 dark:text-slate-700" />
+            Selecione uma nuvem acima para explorar seus arquivos.
+          </div>
+        ) : loading ? (
+          <div className="flex h-full items-center justify-center gap-2 p-8 text-sm text-slate-500">
+            <Loader2 className="h-5 w-5 animate-spin" />
+            {t.common.loading}
+          </div>
+        ) : error ? (
+          <div className="p-6 text-center text-sm text-red-600 dark:text-red-400">
+            <p>{error}</p>
+            <Button size="sm" variant="outline" className="mt-3" onClick={() => void loadFiles()}>
+              Tentar novamente
+            </Button>
+          </div>
+        ) : displayedItems.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center p-8 text-center text-sm text-slate-500">
+            <Folder className="mb-2 h-10 w-10 text-slate-300 dark:text-slate-700" />
+            {filterText ? t.common.noResults : t.explorer.emptyFolder}
+          </div>
+        ) : viewMode === 'list' ? (
+          <table className="w-full border-collapse text-left text-xs">
+            <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50/95 text-[11px] font-semibold uppercase tracking-wide text-slate-500 backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-400">
+              <tr>
+                <th className="w-9 px-3 py-2">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={(e) => onSelectionChange(e.target.checked ? displayedItems : [])}
+                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                </th>
+                <th className="px-2 py-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('name')}
+                    className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                  >
+                    {t.common.name}
+                    <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                <th className="w-24 px-2 py-2 text-right">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('size')}
+                    className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                  >
+                    {t.common.size}
+                    <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                {!compact && (
+                  <th className="hidden w-40 px-3 py-2 text-right sm:table-cell">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('modTime')}
+                      className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    >
+                      {t.common.modified}
+                      <ArrowUpDown className="h-3 w-3" />
+                    </button>
+                  </th>
+                )}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+              {displayedItems.map((item, idx) => {
+                const isSelected = selectedPaths.has(item.path);
+                return (
+                  <tr
+                    key={item.path}
+                    draggable
+                    onDragStart={(e) => handleItemDragStart(e, item)}
+                    onClick={(e) => handleRowClick(item, idx, e)}
+                    onDoubleClick={() => handleOpenItem(item)}
+                    onContextMenu={(e) => handleContextMenu(e, item)}
+                    className={cn(
+                      'select-none transition-colors cursor-pointer',
+                      isSelected
+                        ? 'bg-blue-50/90 dark:bg-blue-950/50'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                    )}
+                  >
+                    <td className="px-3 py-2" onClick={(e) => toggleCheckbox(item, idx, e)}>
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => undefined}
+                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                    </td>
+                    <td className="max-w-0 px-2 py-2">
+                      <div className="flex items-center gap-2.5">
+                        {renderIcon(item)}
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-medium text-slate-800 dark:text-slate-100">
+                            {item.name}
+                          </div>
+                          {isRecursiveSearch && (
+                            <div className="truncate text-[10px] text-slate-400">{item.path}</div>
+                          )}
+                        </div>
+                      </div>
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-2 text-right text-slate-500 tabular-nums dark:text-slate-400">
+                      {item.isDir ? '—' : formatBytes(item.size)}
+                    </td>
+                    {!compact && (
+                      <td className="hidden whitespace-nowrap px-3 py-2 text-right text-slate-500 tabular-nums dark:text-slate-400 sm:table-cell">
+                        {formatDateTime(item.modTime, language)}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        ) : (
+          <div className="grid grid-cols-2 gap-2.5 p-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+            {displayedItems.map((item, idx) => {
+              const isSelected = selectedPaths.has(item.path);
+              return (
+                <div
+                  key={item.path}
+                  draggable
+                  onDragStart={(e) => handleItemDragStart(e, item)}
+                  onClick={(e) => handleRowClick(item, idx, e)}
+                  onDoubleClick={() => handleOpenItem(item)}
+                  onContextMenu={(e) => handleContextMenu(e, item)}
+                  className={cn(
+                    'group relative flex select-none flex-col items-center rounded-xl border p-3 text-center transition-all cursor-pointer',
+                    isSelected
+                      ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/40'
+                      : 'border-slate-200/80 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50'
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    checked={isSelected}
+                    onClick={(e) => toggleCheckbox(item, idx, e)}
+                    onChange={() => undefined}
+                    className="absolute left-2.5 top-2.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <div className="mb-2 mt-2 flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800">
+                    {renderIcon(item)}
+                  </div>
+                  <div className="w-full truncate text-xs font-medium text-slate-800 dark:text-slate-100">
+                    {item.name}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+                    {item.isDir ? 'Pasta' : formatBytes(item.size)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Footer status */}
+      <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/60 px-3 py-1.5 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400">
+        <span>{displayedItems.length} item(ns)</span>
+        {!compact && <span className="hidden truncate md:inline">{t.explorer.shortcutsHint}</span>}
+      </div>
+
+      {/* Right-click Context Menu */}
+      {contextMenu && (
+        <div
+          style={{ top: contextMenu.y, left: contextMenu.x }}
+          className="fixed z-50 w-48 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              handleOpenItem(contextMenu.item);
+              setContextMenu(null);
+            }}
+            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <Eye className="h-3.5 w-3.5" />
+            {contextMenu.item.isDir ? 'Abrir pasta' : t.common.preview}
+          </button>
+
+          {!contextMenu.item.isDir && (
+            <a
+              href={buildContentUrl(remote, contextMenu.item.path, true)}
+              onClick={() => setContextMenu(null)}
+              className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {t.common.download}
+            </a>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setRenameTarget(contextMenu.item);
+              setRenameValue(contextMenu.item.name);
+              setContextMenu(null);
+            }}
+            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+            {t.common.rename}
+          </button>
+
+          {onRequestTransfer && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onRequestTransfer('copy', selectedItems.length ? selectedItems : [contextMenu.item]);
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Copiar para nuvem...
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onRequestTransfer('move', selectedItems.length ? selectedItems : [contextMenu.item]);
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <MoveRight className="h-3.5 w-3.5" />
+                Mover para nuvem...
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setPublicLinkTarget(contextMenu.item);
+              setContextMenu(null);
+            }}
+            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <Link2 className="h-3.5 w-3.5" />
+            {t.common.publicLink}
+          </button>
+
+          <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+
+          <button
+            type="button"
+            onClick={() => {
+              setDeleteConfirmOpen(true);
+              setContextMenu(null);
+            }}
+            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50 cursor-pointer"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {t.common.delete}
+          </button>
+        </div>
+      )}
+
+      {/* New Folder Modal */}
+      <Modal
+        open={mkdirOpen}
+        onClose={() => setMkdirOpen(false)}
+        size="sm"
+        title={t.common.newFolder}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setMkdirOpen(false)}>
+              {t.common.cancel}
+            </Button>
+            <Button type="submit" form={`mkdir-form-${paneId}`} loading={busyAction}>
+              Criar
+            </Button>
+          </>
+        }
+      >
+        <form id={`mkdir-form-${paneId}`} onSubmit={handleMkdir}>
+          <Input
+            autoFocus
+            value={newFolderName}
+            onChange={(e) => setNewFolderName(e.target.value)}
+            placeholder={t.explorer.newFolderPrompt}
+            required
+          />
+        </form>
+      </Modal>
+
+      {/* Rename Modal */}
+      <Modal
+        open={Boolean(renameTarget)}
+        onClose={() => setRenameTarget(null)}
+        size="sm"
+        title={t.common.rename}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setRenameTarget(null)}>
+              {t.common.cancel}
+            </Button>
+            <Button type="submit" form={`rename-form-${paneId}`} loading={busyAction}>
+              {t.common.save}
+            </Button>
+          </>
+        }
+      >
+        <form id={`rename-form-${paneId}`} onSubmit={handleRename}>
+          <Input
+            autoFocus
+            value={renameValue}
+            onChange={(e) => setRenameValue(e.target.value)}
+            placeholder={t.explorer.renamePrompt}
+            required
+          />
+        </form>
+      </Modal>
+
+      {/* Delete Confirmation */}
+      <ConfirmDialog
+        open={deleteConfirmOpen}
+        onClose={() => setDeleteConfirmOpen(false)}
+        onConfirm={() => void handleDeleteSelected()}
+        title={t.explorer.deleteConfirmTitle}
+        description={t.explorer.deleteConfirmDesc.replace('{count}', String(selectedItems.length))}
+        confirmLabel={t.common.delete}
+        cancelLabel={t.common.cancel}
+        danger
+        loading={busyAction}
+      />
+
+      {/* Rich File Preview */}
+      <FilePreviewModal
+        open={Boolean(previewFile)}
+        onClose={() => setPreviewFile(null)}
+        remote={remote}
+        file={previewFile}
+      />
+
+      {/* Public Link */}
+      <PublicLinkModal
+        open={Boolean(publicLinkTarget)}
+        onClose={() => setPublicLinkTarget(null)}
+        remote={remote}
+        path={publicLinkTarget?.path || ''}
+        itemName={publicLinkTarget?.name || ''}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,94 @@
+import React, { useEffect, useState } from 'react';
+import { ArrowLeftRight } from 'lucide-react';
+import { api } from '../lib/api';
+import type { FileItem, RemoteInfo } from '../types';
+import { useI18n } from '../i18n';
+import { Button } from '../components/ui';
+import { FilePane } from '../components/files/FilePane';
+import { TransferWizardModal } from '../components/transfers/TransferWizardModal';
+
+interface ExplorerPageProps {
+  initialRemote?: string;
+  onGoToTransfer: (srcRemote: string, srcPath: string) => void;
+  onGoToQueue: () => void;
+}
+
+export function ExplorerPage({ initialRemote, onGoToTransfer, onGoToQueue }: ExplorerPageProps) {
+  const { t } = useI18n();
+  const [remotes, setRemotes] = useState<RemoteInfo[]>([]);
+  const [remote, setRemote] = useState(initialRemote || '');
+  const [path, setPath] = useState('');
+  const [selected, setSelected] = useState<FileItem[]>([]);
+  const [wizardState, setWizardState] = useState<{
+    open: boolean;
+    mode: 'copy' | 'move';
+    items: FileItem[];
+  }>({ open: false, mode: 'copy', items: [] });
+
+  useEffect(() => {
+    api
+      .listRemotes(false)
+      .then((res) => {
+        setRemotes(res.remotes);
+        if (!remote && res.remotes.length > 0) {
+          setRemote(initialRemote || res.remotes[0].name);
+        }
+      })
+      .catch(() => undefined);
+  }, [initialRemote, remote]);
+
+  useEffect(() => {
+    if (initialRemote) {
+      setRemote(initialRemote);
+      setPath('');
+    }
+  }, [initialRemote]);
+
+  return (
+    <div className="mx-auto flex h-[calc(100vh-5.5rem)] max-w-7xl flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+          {t.explorer.title}
+        </h1>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!remote}
+          onClick={() => onGoToTransfer(remote, path)}
+        >
+          <ArrowLeftRight className="h-4 w-4" />
+          Abrir em Dois Painéis
+        </Button>
+      </div>
+
+      <div className="min-h-0 flex-1">
+        <FilePane
+          paneId="explorer-main"
+          remotes={remotes}
+          remote={remote}
+          path={path}
+          onRemoteChange={setRemote}
+          onPathChange={setPath}
+          selectedItems={selected}
+          onSelectionChange={setSelected}
+          onRequestTransfer={(mode, items) => setWizardState({ open: true, mode, items })}
+        />
+      </div>
+
+      <TransferWizardModal
+        open={wizardState.open}
+        onClose={() => setWizardState((s) => ({ ...s, open: false }))}
+        remotes={remotes}
+        initialSrcRemote={remote}
+        initialSrcPath={path}
+        initialMode={wizardState.mode}
+        selectedItems={wizardState.items.map((i) => ({
+          path: i.path,
+          name: i.name,
+          isDir: i.isDir,
+        }))}
+        onJobCreated={() => onGoToQueue()}
+      />
+    </div>
+  );
+}

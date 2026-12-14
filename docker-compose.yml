@@ -1,0 +1,82 @@
+services:
+  rclone:
+    # rclone >= 1.73 inclui suporte nativo (Tier 1) ao Drime Cloud
+    image: rclone/rclone:latest
+    container_name: cloudbridge-rclone
+    restart: unless-stopped
+    # NOTE: No host ports are published. rclone RC is accessible ONLY inside cloudbridge-net.
+    command:
+      - rcd
+      - --rc-addr=:5572
+      - --rc-user=${RCLONE_RC_USER:-rclone_rc}
+      - --rc-pass=${RCLONE_RC_PASS:-change_this_internal_rc_secret}
+      - --rc-serve
+      - --config=/config/rclone/rclone.conf
+      - --cache-dir=/cache
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+      RCLONE_RC_USER: ${RCLONE_RC_USER:-rclone_rc}
+      RCLONE_RC_PASS: ${RCLONE_RC_PASS:-change_this_internal_rc_secret}
+    volumes:
+      - rclone_config:/config/rclone
+      - rclone_cache:/cache
+      - ./local-storage:/local-storage
+    networks:
+      - cloudbridge-net
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "rclone rc --url=http://127.0.0.1:5572 --rc-user=\"$$RCLONE_RC_USER\" --rc-pass=\"$$RCLONE_RC_PASS\" rc/noop >/dev/null 2>&1"
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  app:
+    image: ghcr.io/uptightglitter/cloudbridge:latest
+    container_name: cloudbridge-app
+    restart: unless-stopped
+    depends_on:
+      rclone:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    environment:
+      PORT: 8080
+      HOST: 0.0.0.0
+      TZ: ${TZ:-America/Sao_Paulo}
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin123}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-auto}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      MAX_CONCURRENT_JOBS: ${MAX_CONCURRENT_JOBS:-2}
+      RCLONE_RC_URL: http://rclone:5572
+      RCLONE_RC_USER: ${RCLONE_RC_USER:-rclone_rc}
+      RCLONE_RC_PASS: ${RCLONE_RC_PASS:-change_this_internal_rc_secret}
+      DATA_DIR: /data
+      STATIC_DIR: /app/public
+    volumes:
+      - app_data:/data
+    networks:
+      - cloudbridge-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/system/health >/dev/null 2>&1 || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+networks:
+  cloudbridge-net:
+    driver: bridge
+
+volumes:
+  rclone_config:
+    name: cloudbridge_rclone_config
+  rclone_cache:
+    name: cloudbridge_rclone_cache
+  app_data:
+    name: cloudbridge_app_data

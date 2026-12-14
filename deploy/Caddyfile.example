@@ -1,0 +1,6 @@
+# Exemplo de Caddyfile com HTTPS automático (Let's Encrypt) e suporte a SSE
+cloud.seudominio.com {
+    reverse_proxy 127.0.0.1:8080 {
+        flush_interval -1
+    }
+}

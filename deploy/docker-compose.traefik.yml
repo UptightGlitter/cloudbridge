@@ -1,0 +1,21 @@
+# Exemplo de override para uso com Traefik v2/v3 e HTTPS automático:
+#   docker compose -f docker-compose.yml -f deploy/docker-compose.traefik.yml up -d
+services:
+  app:
+    ports: []
+    environment:
+      COOKIE_SECURE: "true"
+      TRUST_PROXY: "true"
+    networks:
+      - cloudbridge-net
+      - traefik_proxy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.cloudbridge.rule=Host(`cloud.seudominio.com`)"
+      - "traefik.http.routers.cloudbridge.entrypoints=websecure"
+      - "traefik.http.routers.cloudbridge.tls.certresolver=letsencrypt"
+      - "traefik.http.services.cloudbridge.loadbalancer.server.port=8080"
+
+networks:
+  traefik_proxy:
+    external: true
