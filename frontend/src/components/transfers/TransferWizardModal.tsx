@@ -55,10 +55,12 @@ export function TransferWizardModal({
   const [mode, setMode] = useState<TransferMode>(initialMode);
 
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [profile, setProfile] = useState<'auto' | 'safe' | 'balanced' | 'turbo' | 'custom'>('auto');
   const [transfers, setTransfers] = useState(8);
-  const [checkers, setCheckers] = useState(16);
+  const [checkers, setCheckers] = useState(8);
   const [bufferSizeMb, setBufferSizeMb] = useState(64);
-  const [multiThreadStreams, setMultiThreadStreams] = useState(8);
+  const [multiThreadStreams, setMultiThreadStreams] = useState(0);
+  const [orderBy, setOrderBy] = useState('size,mixed,50');
   const [fastList, setFastList] = useState(true);
   const [bwlimit, setBwlimit] = useState('');
   const [includeText, setIncludeText] = useState('');
@@ -84,15 +86,21 @@ export function TransferWizardModal({
     );
     setDstPath(initialDstPath);
     setMode(initialMode);
+    setProfile('auto');
     setDryRunResult(null);
 
     api
       .getSettings()
       .then(({ settings }) => {
         setTransfers(settings.defaultTransfers || 8);
-        setCheckers(settings.defaultCheckers || 16);
+        setCheckers(settings.defaultCheckers || 8);
         setBufferSizeMb(settings.defaultBufferSizeMb || 64);
-        setMultiThreadStreams(settings.defaultMultiThreadStreams || 8);
+        setMultiThreadStreams(
+          typeof settings.defaultMultiThreadStreams === 'number'
+            ? settings.defaultMultiThreadStreams
+            : 0
+        );
+        setOrderBy(settings.defaultOrderBy || 'size,mixed,50');
         setFastList(settings.defaultFastList ?? true);
         setBwlimit(settings.defaultBwlimit || '');
         setChecksum(settings.defaultChecksum);
@@ -101,34 +109,42 @@ export function TransferWizardModal({
       .catch(() => undefined);
   }, [open, initialSrcRemote, initialSrcPath, initialDstRemote, initialDstPath, initialMode, remotes]);
 
-  const applyPreset = (preset: 'safe' | 'balanced' | 'turbo') => {
+  const applyPreset = (preset: 'auto' | 'safe' | 'balanced' | 'turbo') => {
+    setProfile(preset);
     if (preset === 'safe') {
       setTransfers(4);
-      setCheckers(8);
+      setCheckers(4);
       setBufferSizeMb(32);
-      setMultiThreadStreams(4);
+      setMultiThreadStreams(0);
       setFastList(false);
-    } else if (preset === 'balanced') {
+    } else if (preset === 'balanced' || preset === 'auto') {
       setTransfers(8);
-      setCheckers(16);
+      setCheckers(8);
       setBufferSizeMb(64);
-      setMultiThreadStreams(8);
+      setMultiThreadStreams(0);
       setFastList(true);
     } else {
-      setTransfers(16);
-      setCheckers(32);
-      setBufferSizeMb(128);
-      setMultiThreadStreams(16);
+      setTransfers(12);
+      setCheckers(12);
+      setBufferSizeMb(64);
+      setMultiThreadStreams(0);
       setFastList(true);
     }
   };
 
   const buildOptions = (): TransferOptions => ({
-    transfers: Number(transfers) || 8,
-    checkers: Number(checkers) || 16,
-    bufferSizeMb: Number(bufferSizeMb) || 64,
-    multiThreadStreams: Number(multiThreadStreams) || 0,
-    fastList,
+    profile,
+    ...(profile === 'auto'
+      ? {}
+      : {
+          transfers: Number(transfers) || 8,
+          checkers: Number(checkers) || 8,
+          bufferSizeMb: Number(bufferSizeMb) || 64,
+          multiThreadStreams: Math.max(0, Number(multiThreadStreams) || 0),
+          fastList,
+        }),
+    orderBy: orderBy.trim() || 'size,mixed,50',
+    retries: 8,
     bwlimit: bwlimit.trim() || undefined,
     include: includeText
       .split(/\r?\n|,/)
@@ -372,20 +388,25 @@ export function TransferWizardModal({
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5">
             <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
               <Zap className="h-3.5 w-3.5 text-[var(--signal-ok)]" />
-              Velocidade:
+              Perfil:
               <span className="font-mono text-[11px] text-[var(--text-primary)]">
-                {transfers}x · {bufferSizeMb}MB · {multiThreadStreams} streams
+                {profile === 'auto'
+                  ? 'Auto por provedor'
+                  : `${transfers}x · ${checkers} chk · MT ${multiThreadStreams}`}
               </span>
             </span>
-            <div className="flex items-center gap-1">
-              <Button type="button" size="xs" variant={transfers === 4 ? 'primary' : 'outline'} onClick={() => applyPreset('safe')}>
-                Seguro
+            <div className="flex flex-wrap items-center gap-1">
+              <Button type="button" size="xs" variant={profile === 'auto' ? 'primary' : 'outline'} onClick={() => applyPreset('auto')}>
+                Auto
               </Button>
-              <Button type="button" size="xs" variant={transfers === 8 ? 'primary' : 'outline'} onClick={() => applyPreset('balanced')}>
-                Equilibrado
+              <Button type="button" size="xs" variant={profile === 'safe' ? 'primary' : 'outline'} onClick={() => applyPreset('safe')}>
+                Seguro 4x
               </Button>
-              <Button type="button" size="xs" variant={transfers >= 16 ? 'primary' : 'outline'} onClick={() => applyPreset('turbo')}>
-                Turbo VPS
+              <Button type="button" size="xs" variant={profile === 'balanced' ? 'primary' : 'outline'} onClick={() => applyPreset('balanced')}>
+                Padrão 8x
+              </Button>
+              <Button type="button" size="xs" variant={profile === 'turbo' ? 'primary' : 'outline'} onClick={() => applyPreset('turbo')}>
+                Turbo 12x
               </Button>
             </div>
           </div>
@@ -411,33 +432,86 @@ export function TransferWizardModal({
                     <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                       Transferências
                     </label>
-                    <Input type="number" min={1} max={64} value={transfers} onChange={(e) => setTransfers(Number(e.target.value))} />
+                    <Input
+                      type="number"
+                      min={1}
+                      max={64}
+                      value={transfers}
+                      onChange={(e) => {
+                        setProfile('custom');
+                        setTransfers(Number(e.target.value));
+                      }}
+                    />
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                       Checkers
                     </label>
-                    <Input type="number" min={1} max={64} value={checkers} onChange={(e) => setCheckers(Number(e.target.value))} />
+                    <Input
+                      type="number"
+                      min={1}
+                      max={64}
+                      value={checkers}
+                      onChange={(e) => {
+                        setProfile('custom');
+                        setCheckers(Number(e.target.value));
+                      }}
+                    />
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                       Buffer (MB)
                     </label>
-                    <Input type="number" min={4} max={512} value={bufferSizeMb} onChange={(e) => setBufferSizeMb(Number(e.target.value))} />
+                    <Input
+                      type="number"
+                      min={4}
+                      max={512}
+                      value={bufferSizeMb}
+                      onChange={(e) => {
+                        setProfile('custom');
+                        setBufferSizeMb(Number(e.target.value));
+                      }}
+                    />
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                      Multi-thread
+                      Multi-thread (0 = nuvem)
                     </label>
-                    <Input type="number" min={0} max={32} value={multiThreadStreams} onChange={(e) => setMultiThreadStreams(Number(e.target.value))} />
+                    <Input
+                      type="number"
+                      min={0}
+                      max={32}
+                      value={multiThreadStreams}
+                      onChange={(e) => {
+                        setProfile('custom');
+                        setMultiThreadStreams(Number(e.target.value));
+                      }}
+                    />
                   </div>
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                    {t.transfer.bwLimit}
-                  </label>
-                  <Input value={bwlimit} onChange={(e) => setBwlimit(e.target.value)} placeholder="Ex: 50M, 500K (vazio = ilimitado)" />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                      Ordenação (--order-by)
+                    </label>
+                    <Input
+                      value={orderBy}
+                      onChange={(e) => setOrderBy(e.target.value)}
+                      placeholder="size,mixed,50"
+                      className="font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                      {t.transfer.bwLimit}
+                    </label>
+                    <Input
+                      value={bwlimit}
+                      onChange={(e) => setBwlimit(e.target.value)}
+                      placeholder="Ex: 50M, 500K (vazio = ilimitado)"
+                    />
+                  </div>
                 </div>
 
                 {!hasSelectedItems && (

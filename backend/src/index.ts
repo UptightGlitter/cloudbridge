@@ -13,6 +13,7 @@ import { config } from './config.js';
 import { initDatabase } from './db/database.js';
 import { cleanupExpiredSessions } from './services/authService.js';
 import { jobManager } from './services/jobManager.js';
+import { tuneRcloneDaemonAndRemotes } from './services/remoteTuner.js';
 import { schedulerService } from './services/schedulerService.js';
 import { authRoutes } from './routes/auth.js';
 import { remotesRoutes } from './routes/remotes.js';
@@ -230,6 +231,7 @@ async function main() {
 
   jobManager.start();
   schedulerService.start();
+  void tuneRcloneDaemonAndRemotes(app.log);
 
   const sessionCleanupTimer = setInterval(cleanupExpiredSessions, 60 * 60 * 1000);
 

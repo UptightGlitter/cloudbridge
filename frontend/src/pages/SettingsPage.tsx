@@ -23,40 +23,43 @@ import { cn } from '../lib/utils';
 const SPEED_PRESETS = [
   {
     id: 'safe',
-    label: 'Conservador',
-    desc: 'Evita rate-limit (429) em provedores restritivos',
+    label: 'Conservador (MEGA / Drive)',
+    desc: '4 transfers · 4 checkers · evita rate-limit (429 / EAGAIN)',
     icon: ShieldCheck,
     values: {
       defaultTransfers: 4,
-      defaultCheckers: 8,
+      defaultCheckers: 4,
       defaultBufferSizeMb: 32,
-      defaultMultiThreadStreams: 4,
+      defaultMultiThreadStreams: 0,
+      defaultOrderBy: 'size,mixed,50',
       defaultFastList: false,
     },
   },
   {
     id: 'balanced',
-    label: 'Equilibrado (Padrão)',
-    desc: 'Ótimo equilíbrio entre velocidade e RAM',
+    label: 'Otimizado Nuvem (Padrão)',
+    desc: '8 transfers · 8 checkers · multi-thread 0 · size,mixed,50',
     icon: Gauge,
     values: {
       defaultTransfers: 8,
-      defaultCheckers: 16,
+      defaultCheckers: 8,
       defaultBufferSizeMb: 64,
-      defaultMultiThreadStreams: 8,
+      defaultMultiThreadStreams: 0,
+      defaultOrderBy: 'size,mixed,50',
       defaultFastList: true,
     },
   },
   {
     id: 'turbo',
-    label: 'Turbo VPS (1 Gbps+)',
-    desc: 'Máximo paralelismo para Oracle VPS / servidores rápidos',
+    label: 'Turbo Storage (S3 / pCloud)',
+    desc: '12 transfers · 12 checkers · máximo paralelismo sem 429',
     icon: Zap,
     values: {
-      defaultTransfers: 16,
-      defaultCheckers: 32,
-      defaultBufferSizeMb: 128,
-      defaultMultiThreadStreams: 16,
+      defaultTransfers: 12,
+      defaultCheckers: 12,
+      defaultBufferSizeMb: 64,
+      defaultMultiThreadStreams: 0,
+      defaultOrderBy: 'size,mixed,50',
       defaultFastList: true,
     },
   },
@@ -71,9 +74,10 @@ export function SettingsPage() {
     theme: 'dark',
     language: 'pt-BR',
     defaultTransfers: 8,
-    defaultCheckers: 16,
+    defaultCheckers: 8,
     defaultBufferSizeMb: 64,
-    defaultMultiThreadStreams: 8,
+    defaultMultiThreadStreams: 0,
+    defaultOrderBy: 'size,mixed,50',
     defaultFastList: true,
     defaultBwlimit: '',
     defaultChecksum: false,
@@ -351,6 +355,18 @@ export function SettingsPage() {
                 onChange={(e) =>
                   setSettings((s) => ({ ...s, maxConcurrentJobs: Number(e.target.value) || 2 }))
                 }
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                Ordenação (--order-by)
+              </label>
+              <Input
+                value={settings.defaultOrderBy}
+                onChange={(e) => setSettings((s) => ({ ...s, defaultOrderBy: e.target.value }))}
+                placeholder="size,mixed,50"
+                className="font-mono text-xs"
               />
             </div>
 

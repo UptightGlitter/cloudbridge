@@ -3,6 +3,7 @@ import { db, getSettings } from '../db/database.js';
 import {
   rclone,
   buildFsString,
+  escapeRcloneGlob,
   joinPath,
   normalizePath,
   normalizeRemoteName,
@@ -14,6 +15,7 @@ import { AppError, sanitizeErrorString } from '../utils/errors.js';
 
 export type TransferMode = 'copy' | 'move' | 'sync' | 'mirror';
 export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'canceled';
+export type SpeedProfileId = 'auto' | 'safe' | 'balanced' | 'turbo' | 'custom';
 
 export interface TransferItemRef {
   path: string;
@@ -22,10 +24,13 @@ export interface TransferItemRef {
 }
 
 export interface TransferOptions {
+  profile?: SpeedProfileId;
   transfers?: number;
   checkers?: number;
   bufferSizeMb?: number;
   multiThreadStreams?: number;
+  orderBy?: string;
+  retries?: number;
   fastList?: boolean;
   bwlimit?: string;
   include?: string[];
@@ -125,6 +130,47 @@ interface JobRow {
   finished_at: string | null;
 }
 
+/**
+ * Per-backend optimal concurrency & buffer profile.
+ * Avoids 429 rate-limit throttling on strict APIs (MEGA, Google Drive, OneDrive, Drime)
+ * while saturating bandwidth on wide backends (Drime R2 multipart, pCloud, S3/B2, Local).
+ */
+interface BackendSpeedCap {
+  transfers: number;
+  checkers: number;
+  bufferSizeMb: number;
+  supportsFastList: boolean;
+}
+
+const BACKEND_SPEED_CAPS: Record<string, BackendSpeedCap> = {
+  drime: { transfers: 8, checkers: 8, bufferSizeMb: 64, supportsFastList: false },
+  onedrive: { transfers: 6, checkers: 8, bufferSizeMb: 64, supportsFastList: false },
+  pcloud: { transfers: 8, checkers: 12, bufferSizeMb: 64, supportsFastList: true },
+  mega: { transfers: 4, checkers: 4, bufferSizeMb: 32, supportsFastList: true },
+  drive: { transfers: 4, checkers: 8, bufferSizeMb: 64, supportsFastList: true },
+  dropbox: { transfers: 6, checkers: 8, bufferSizeMb: 64, supportsFastList: true },
+  box: { transfers: 6, checkers: 8, bufferSizeMb: 64, supportsFastList: false },
+  s3: { transfers: 12, checkers: 16, bufferSizeMb: 64, supportsFastList: true },
+  b2: { transfers: 12, checkers: 16, bufferSizeMb: 64, supportsFastList: true },
+  sftp: { transfers: 8, checkers: 8, bufferSizeMb: 32, supportsFastList: false },
+  ftp: { transfers: 4, checkers: 4, bufferSizeMb: 32, supportsFastList: false },
+  webdav: { transfers: 6, checkers: 8, bufferSizeMb: 32, supportsFastList: false },
+  local: { transfers: 12, checkers: 16, bufferSizeMb: 64, supportsFastList: true },
+  alias: { transfers: 12, checkers: 16, bufferSizeMb: 64, supportsFastList: true },
+};
+
+const DEFAULT_BACKEND_CAP: BackendSpeedCap = {
+  transfers: 8,
+  checkers: 8,
+  bufferSizeMb: 64,
+  supportsFastList: true,
+};
+
+function getBackendCap(rcloneType?: string): BackendSpeedCap {
+  if (!rcloneType) return DEFAULT_BACKEND_CAP;
+  return BACKEND_SPEED_CAPS[rcloneType.toLowerCase()] ?? DEFAULT_BACKEND_CAP;
+}
+
 function computeAvgSpeed(
   bytesTransferred: number,
   startedAt: string | null,
@@ -210,13 +256,53 @@ function matchesFilters(filePath: string, include?: string[], exclude?: string[]
   return true;
 }
 
-function buildRcloneTransferConfig(mode: TransferMode, options: TransferOptions): RcloneTransferConfig {
+const NS_PER_SECOND = 1_000_000_000;
+
+export function buildRcloneTransferConfig(
+  mode: TransferMode,
+  options: TransferOptions,
+  remoteTypes?: { srcType?: string; dstType?: string }
+): RcloneTransferConfig {
   const settings = getSettings();
-  const transfers = options.transfers ?? settings.defaultTransfers ?? 8;
-  const checkers = options.checkers ?? settings.defaultCheckers ?? 16;
-  const bufferSizeMb = options.bufferSizeMb ?? settings.defaultBufferSizeMb ?? 64;
-  const multiThreadStreams = options.multiThreadStreams ?? settings.defaultMultiThreadStreams ?? 8;
-  const fastList = options.fastList ?? settings.defaultFastList ?? true;
+  const useAutoProfile =
+    options.profile === 'auto' ||
+    (options.profile === undefined &&
+      options.transfers === undefined &&
+      options.checkers === undefined);
+
+  let transfers: number;
+  let checkers: number;
+  let bufferSizeMb: number;
+  let multiThreadStreams: number;
+  let fastList: boolean;
+
+  if (useAutoProfile && (remoteTypes?.srcType || remoteTypes?.dstType)) {
+    const srcCap = getBackendCap(remoteTypes.srcType);
+    const dstCap = getBackendCap(remoteTypes.dstType);
+    transfers = Math.min(srcCap.transfers, dstCap.transfers);
+    checkers = Math.min(srcCap.checkers, dstCap.checkers);
+    bufferSizeMb = Math.min(srcCap.bufferSizeMb, dstCap.bufferSizeMb);
+    // Multi-thread HTTP Range streams accelerate downloads to random-access local storage,
+    // whereas cloud upload targets perform their own chunked multipart concurrency (0 avoids 429 storms).
+    const dstIsLocal = remoteTypes.dstType === 'local' || remoteTypes.dstType === 'alias';
+    multiThreadStreams = options.multiThreadStreams ?? (dstIsLocal ? 8 : 0);
+    // Note: OneDrive without delta=true degrades on ListR; disable ListR when either side lacks efficient ListR
+    fastList =
+      options.fastList !== undefined
+        ? options.fastList
+        : srcCap.supportsFastList && dstCap.supportsFastList;
+  } else {
+    transfers = options.transfers ?? settings.defaultTransfers ?? 8;
+    checkers = options.checkers ?? settings.defaultCheckers ?? 8;
+    bufferSizeMb = options.bufferSizeMb ?? settings.defaultBufferSizeMb ?? 64;
+    multiThreadStreams =
+      options.multiThreadStreams !== undefined
+        ? options.multiThreadStreams
+        : (settings.defaultMultiThreadStreams ?? 0);
+    fastList = options.fastList ?? settings.defaultFastList ?? true;
+  }
+
+  const orderBy = (options.orderBy ?? settings.defaultOrderBy ?? 'size,mixed,50').trim();
 
   const cfg: RcloneTransferConfig = {
     Transfers: Math.min(64, Math.max(1, transfers)),
@@ -224,15 +310,23 @@ function buildRcloneTransferConfig(mode: TransferMode, options: TransferOptions)
     BufferSize: Math.min(512, Math.max(4, bufferSizeMb)) * 1024 * 1024,
     MultiThreadStreams: Math.min(32, Math.max(0, multiThreadStreams)),
     MultiThreadCutoff: 64 * 1024 * 1024,
+    Timeout: 5 * 60 * NS_PER_SECOND, // --timeout 5m
+    ConnectTimeout: 60 * NS_PER_SECOND, // --contimeout 60s
+    LowLevelRetries: 10,
     UseListR: fastList,
   };
+  if (orderBy) {
+    cfg.OrderBy = orderBy; // --order-by size,mixed,50
+  }
+
   const bw = options.bwlimit !== undefined ? options.bwlimit.trim() : settings.defaultBwlimit.trim();
   if (bw && bw !== '0') {
     cfg.BwLimit = bw;
   }
   const checksum = options.checksum ?? settings.defaultChecksum;
-  if (checksum || mode === 'mirror') {
-    cfg.Checksum = true;
+  const involvesDrime = remoteTypes?.srcType === 'drime' || remoteTypes?.dstType === 'drime';
+  if ((checksum || mode === 'mirror') && !involvesDrime) {
+    cfg.CheckSum = true;
   }
   if (options.ignoreExisting ?? settings.defaultIgnoreExisting) {
     cfg.IgnoreExisting = true;
@@ -243,14 +337,35 @@ function buildRcloneTransferConfig(mode: TransferMode, options: TransferOptions)
   return cfg;
 }
 
-function buildRcloneFilter(options: TransferOptions): RcloneTransferFilter | undefined {
-  const inc = (options.include ?? []).map((s) => s.trim()).filter(Boolean);
+function buildRcloneFilter(
+  options: TransferOptions,
+  extraIncludeRules?: string[]
+): RcloneTransferFilter | undefined {
+  const inc = [
+    ...(extraIncludeRules ?? []),
+    ...(options.include ?? []).map((s) => s.trim()).filter(Boolean),
+  ];
   const exc = (options.exclude ?? []).map((s) => s.trim()).filter(Boolean);
   if (inc.length === 0 && exc.length === 0) return undefined;
   return {
     ...(inc.length > 0 ? { IncludeRule: inc } : {}),
     ...(exc.length > 0 ? { ExcludeRule: exc } : {}),
   };
+}
+
+function isPermanentError(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('401') ||
+    lower.includes('403') ||
+    lower.includes('unauthorized') ||
+    lower.includes('invalid_grant') ||
+    lower.includes('token expired') ||
+    lower.includes("didn't find section") ||
+    lower.includes('directory not found') ||
+    lower.includes('insufficient storage') ||
+    lower.includes('quota')
+  );
 }
 
 class JobManager {
@@ -391,7 +506,12 @@ class JobManager {
     }
 
     const nowIso = new Date().toISOString();
-    const finalAvgSpeed = computeAvgSpeed(job.bytesTransferred, job.startedAt, nowIso, job.avgSpeed || job.speed);
+    const finalAvgSpeed = computeAvgSpeed(
+      job.bytesTransferred,
+      job.startedAt,
+      nowIso,
+      job.avgSpeed || job.speed
+    );
     db.prepare(
       `UPDATE jobs
        SET status = 'canceled', finished_at = ?, speed = 0, avg_speed = ?, eta = NULL, current_files_json = '[]'
@@ -435,7 +555,9 @@ class JobManager {
   }
 
   clearFinishedJobs(): number {
-    const res = db.prepare(`DELETE FROM jobs WHERE status IN ('completed', 'failed', 'canceled')`).run();
+    const res = db
+      .prepare(`DELETE FROM jobs WHERE status IN ('completed', 'failed', 'canceled')`)
+      .run();
     return Number(res.changes);
   }
 
@@ -461,6 +583,43 @@ class JobManager {
     }
   }
 
+  private async runSyncPassWithRetries(
+    jobId: string,
+    group: string,
+    runnerState: { canceled: boolean },
+    maxRetries: number,
+    startFn: () => Promise<{ jobid?: number }>
+  ): Promise<void> {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      if (runnerState.canceled) return;
+      try {
+        const res = await startFn();
+        if (res.jobid !== undefined) {
+          db.prepare('UPDATE jobs SET rclone_job_id = ? WHERE id = ?').run(res.jobid, jobId);
+          await this.waitForRcloneJob(jobId, res.jobid, group, runnerState);
+        }
+        const stats = await rclone.coreStats(group).catch(() => null);
+        if (stats && stats.errors > 0 && stats.retryError && attempt < maxRetries) {
+          throw new Error(stats.lastError || 'Erro transitório reportado pelo rclone.');
+        }
+        return;
+      } catch (err) {
+        lastError = err;
+        if (runnerState.canceled) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (attempt >= maxRetries || isPermanentError(msg)) {
+          throw err;
+        }
+        // Reset transient error counters in DB before next retry pass
+        db.prepare(`UPDATE jobs SET errors_count = 0, error_log = '' WHERE id = ?`).run(jobId);
+        const delayMs = Math.min(8_000, 1_500 * attempt);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+    if (lastError) throw lastError;
+  }
+
   private async runJob(job: TransferJob): Promise<void> {
     const group = job.rcloneGroup || `job-${job.id}`;
     const runnerState = { canceled: false, group };
@@ -475,81 +634,147 @@ class JobManager {
     this.emit({ type: 'job:update', data: this.getJob(job.id) });
 
     try {
-      const rcConfig = buildRcloneTransferConfig(job.mode, job.options);
-      const rcFilter = buildRcloneFilter(job.options);
+      const dumped = await rclone
+        .dumpConfig()
+        .catch(() => ({} as Record<string, Record<string, string>>));
+      const srcType = dumped[job.srcRemote]?.type;
+      const dstType = dumped[job.dstRemote]?.type;
+
+      const rcConfig = buildRcloneTransferConfig(job.mode, job.options, { srcType, dstType });
       const rcOp: 'copy' | 'move' | 'sync' = job.mode === 'mirror' ? 'sync' : job.mode;
+      const maxRetries = Math.min(20, Math.max(1, job.options.retries ?? 8)); // --retries 8
 
       if (job.items && job.items.length > 0) {
-        // Execute selected files/folders concurrently (up to Transfers workers) under one rclone stats group
-        const concurrency = Math.max(1, Math.min(rcConfig.Transfers ?? 8, job.items.length));
-        let cursor = 0;
-        const errors: string[] = [];
+        const singleOp: 'copy' | 'move' = rcOp === 'sync' ? 'copy' : rcOp;
+        const hasCustomInclude = (job.options.include ?? []).some((s) => s.trim().length > 0);
+        const allDirectChildren =
+          !hasCustomInclude &&
+          job.items.every(
+            (item) => normalizePath(item.path) === joinPath(job.srcPath, item.name)
+          );
 
-        const worker = async () => {
-          while (!runnerState.canceled) {
-            const idx = cursor++;
-            if (idx >= job.items!.length) return;
-            const item = job.items![idx];
-            const cleanItemPath = normalizePath(item.path);
-            const targetSubPath = joinPath(job.dstPath, item.name);
+        if (job.items.length === 1 && job.items[0].isDir) {
+          // Single selected folder -> run 1 direct native sync job on that folder
+          const onlyDir = job.items[0];
+          const srcFs = buildFsString(job.srcRemote, normalizePath(onlyDir.path));
+          const dstFs = buildFsString(job.dstRemote, joinPath(job.dstPath, onlyDir.name));
+          const rcFilter = buildRcloneFilter(job.options);
 
+          await this.runSyncPassWithRetries(job.id, group, runnerState, maxRetries, () =>
+            rclone.syncStart(singleOp, srcFs, dstFs, {
+              group,
+              config: rcConfig,
+              filter: rcFilter,
+              deleteEmptySrcDirs: singleOp === 'move',
+              createEmptySrcDirs: true,
+            })
+          );
+          if (singleOp === 'move' && !runnerState.canceled) {
+            await rclone.purgeDir(job.srcRemote, normalizePath(onlyDir.path)).catch(() => undefined);
+          }
+        } else if (allDirectChildren) {
+          // Multi-selected files & folders in the same folder -> batch into ONE native sync job
+          // so rclone's own --transfers, --checkers, and --order-by=size,mixed,50 pipeline saturates bandwidth!
+          const includeRules = job.items.map((item) => {
+            const escapedName = escapeRcloneGlob(normalizePath(item.name));
+            return item.isDir ? `/${escapedName}/**` : `/${escapedName}`;
+          });
+          const batchedFilter = buildRcloneFilter(job.options, includeRules);
+          const srcFs = buildFsString(job.srcRemote, job.srcPath);
+          const dstFs = buildFsString(job.dstRemote, job.dstPath);
+
+          await this.runSyncPassWithRetries(job.id, group, runnerState, maxRetries, () =>
+            rclone.syncStart(singleOp, srcFs, dstFs, {
+              group,
+              config: rcConfig,
+              filter: batchedFilter,
+              deleteEmptySrcDirs: singleOp === 'move',
+              createEmptySrcDirs: true,
+            })
+          );
+        } else {
+          // Fallback for items selected across mixed subfolder depths (e.g. recursive search results)
+          const rcFilter = buildRcloneFilter(job.options);
+          const dirItems = job.items.filter((i) => i.isDir);
+          const fileItems = job.items.filter((i) => !i.isDir);
+          const errors: string[] = [];
+
+          // Run directory syncs one at a time so Transfers/Checkers aren't multiplied
+          for (const dirItem of dirItems) {
+            if (runnerState.canceled) break;
+            const cleanItemPath = normalizePath(dirItem.path);
+            const targetSubPath = joinPath(job.dstPath, dirItem.name);
             try {
-              let rcJobId: number | undefined;
-              if (item.isDir) {
-                const srcFs = buildFsString(job.srcRemote, cleanItemPath);
-                const dstFs = buildFsString(job.dstRemote, targetSubPath);
-                const res = await rclone.syncStart(rcOp === 'sync' ? 'copy' : rcOp, srcFs, dstFs, {
+              const srcFs = buildFsString(job.srcRemote, cleanItemPath);
+              const dstFs = buildFsString(job.dstRemote, targetSubPath);
+              await this.runSyncPassWithRetries(job.id, group, runnerState, maxRetries, () =>
+                rclone.syncStart(singleOp, srcFs, dstFs, {
                   group,
                   config: rcConfig,
                   filter: rcFilter,
-                  deleteEmptySrcDirs: rcOp === 'move',
+                  deleteEmptySrcDirs: singleOp === 'move',
                   createEmptySrcDirs: true,
-                });
-                rcJobId = res.jobid;
-              } else {
-                const res =
-                  rcOp === 'move'
-                    ? await rclone.moveFile(job.srcRemote, cleanItemPath, job.dstRemote, targetSubPath, {
-                        _async: true,
-                        _group: group,
-                        _config: rcConfig,
-                      })
-                    : await rclone.copyFile(job.srcRemote, cleanItemPath, job.dstRemote, targetSubPath, {
-                        _async: true,
-                        _group: group,
-                        _config: rcConfig,
-                      });
-                rcJobId = res.jobid;
-              }
-
-              if (rcJobId !== undefined) {
-                db.prepare('UPDATE jobs SET rclone_job_id = ? WHERE id = ?').run(rcJobId, job.id);
-                await this.waitForRcloneJob(job.id, rcJobId, group, runnerState);
-              }
+                })
+              );
             } catch (itemErr) {
               errors.push(
-                `${item.name}: ${sanitizeErrorString(itemErr instanceof Error ? itemErr.message : String(itemErr))}`
+                `${dirItem.name}: ${sanitizeErrorString(itemErr instanceof Error ? itemErr.message : String(itemErr))}`
               );
             }
           }
-        };
 
-        await Promise.all(Array.from({ length: concurrency }, () => worker()));
-        if (errors.length > 0 && !runnerState.canceled) {
-          throw new Error(errors.join('\n'));
+          if (fileItems.length > 0 && !runnerState.canceled) {
+            const concurrency = Math.max(1, Math.min(rcConfig.Transfers ?? 8, fileItems.length));
+            let cursor = 0;
+            const worker = async () => {
+              while (!runnerState.canceled) {
+                const idx = cursor++;
+                if (idx >= fileItems.length) return;
+                const item = fileItems[idx];
+                const cleanItemPath = normalizePath(item.path);
+                const targetSubPath = joinPath(job.dstPath, item.name);
+                try {
+                  await this.runSyncPassWithRetries(job.id, group, runnerState, maxRetries, () =>
+                    singleOp === 'move'
+                      ? rclone.moveFile(job.srcRemote, cleanItemPath, job.dstRemote, targetSubPath, {
+                          _async: true,
+                          _group: group,
+                          _config: rcConfig,
+                        })
+                      : rclone.copyFile(job.srcRemote, cleanItemPath, job.dstRemote, targetSubPath, {
+                          _async: true,
+                          _group: group,
+                          _config: rcConfig,
+                        })
+                  );
+                } catch (itemErr) {
+                  errors.push(
+                    `${item.name}: ${sanitizeErrorString(itemErr instanceof Error ? itemErr.message : String(itemErr))}`
+                  );
+                }
+              }
+            };
+            await Promise.all(Array.from({ length: concurrency }, () => worker()));
+          }
+
+          if (errors.length > 0 && !runnerState.canceled) {
+            throw new Error(errors.join('\n'));
+          }
         }
       } else {
         const srcFs = buildFsString(job.srcRemote, job.srcPath);
         const dstFs = buildFsString(job.dstRemote, job.dstPath);
-        const res = await rclone.syncStart(rcOp, srcFs, dstFs, {
-          group,
-          config: rcConfig,
-          filter: rcFilter,
-          deleteEmptySrcDirs: rcOp === 'move',
-          createEmptySrcDirs: true,
-        });
-        db.prepare('UPDATE jobs SET rclone_job_id = ? WHERE id = ?').run(res.jobid, job.id);
-        await this.waitForRcloneJob(job.id, res.jobid, group, runnerState);
+        const rcFilter = buildRcloneFilter(job.options);
+
+        await this.runSyncPassWithRetries(job.id, group, runnerState, maxRetries, () =>
+          rclone.syncStart(rcOp, srcFs, dstFs, {
+            group,
+            config: rcConfig,
+            filter: rcFilter,
+            deleteEmptySrcDirs: rcOp === 'move',
+            createEmptySrcDirs: true,
+          })
+        );
       }
 
       if (runnerState.canceled) {
@@ -621,8 +846,11 @@ class JobManager {
     group: string,
     runnerState: { canceled: boolean }
   ): Promise<void> {
+    let ticks = 0;
     while (!runnerState.canceled) {
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      const waitMs = ticks < 6 ? 250 : 650;
+      ticks++;
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
       if (runnerState.canceled) return;
 
       await this.syncStatsForJob(localJobId, group);
@@ -770,8 +998,9 @@ class JobManager {
       rclone.dumpConfig().catch(() => ({} as Record<string, Record<string, string>>)),
     ]);
 
-    const involvesDrime =
-      dumpedCfg[srcRemote]?.type === 'drime' || dumpedCfg[dstRemote]?.type === 'drime';
+    const srcType = dumpedCfg[srcRemote]?.type;
+    const dstType = dumpedCfg[dstRemote]?.type;
+    const involvesDrime = srcType === 'drime' || dstType === 'drime';
     if (involvesDrime) {
       warnings.push(
         'Nota (Drime): o Drime não suporta data de modificação nem hashes/checksum no rclone; a comparação de arquivos é feita pelo tamanho.'
@@ -874,7 +1103,7 @@ class JobManager {
     try {
       const rcOp: 'copy' | 'move' | 'sync' = input.mode === 'mirror' ? 'sync' : input.mode;
       const rcConfig: RcloneTransferConfig = {
-        ...buildRcloneTransferConfig(input.mode, options),
+        ...buildRcloneTransferConfig(input.mode, options, { srcType, dstType }),
         DryRun: true,
       };
       const rcFilter = buildRcloneFilter(options);

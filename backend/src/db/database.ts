@@ -10,6 +10,21 @@ db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
 db.exec('PRAGMA busy_timeout = 5000;');
 
+export function getInternalFlag(key: string): boolean {
+  const row = db.prepare('SELECT value_json FROM settings WHERE key = ?').get(key) as
+    | { value_json: string }
+    | undefined;
+  return row?.value_json === 'true';
+}
+
+export function setInternalFlag(key: string, value: boolean): void {
+  db.prepare(
+    `INSERT INTO settings (key, value_json, updated_at)
+     VALUES (?, ?, datetime('now'))
+     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = datetime('now')`
+  ).run(key, JSON.stringify(value));
+}
+
 export function initDatabase(): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
@@ -129,14 +144,15 @@ export function initDatabase(): void {
     db.prepare('INSERT INTO users (username, password_hash) VALUES (?, ?)').run(config.adminUser, hash);
   }
 
-  // Seed default app settings if absent (tuned for VPS high-speed transfers)
+  // Seed default app settings tuned for high-throughput cloud uploads & transfers
   const defaultSettings: Record<string, unknown> = {
     theme: 'dark',
     language: 'pt-BR',
     defaultTransfers: 8,
-    defaultCheckers: 16,
+    defaultCheckers: 8,
     defaultBufferSizeMb: 64,
-    defaultMultiThreadStreams: 8,
+    defaultMultiThreadStreams: 0,
+    defaultOrderBy: 'size,mixed,50',
     defaultFastList: true,
     defaultBwlimit: '',
     defaultChecksum: false,
@@ -150,6 +166,22 @@ export function initDatabase(): void {
   );
   for (const [key, value] of Object.entries(defaultSettings)) {
     insertSetting.run(key, JSON.stringify(value));
+  }
+
+  // One-time migration from legacy defaults (checkers=16, multiThreadStreams=8) to optimal cloud upload defaults
+  if (!getInternalFlag('_migration_speed_defaults_v2')) {
+    const curr = getSettings();
+    const patch: Partial<AppSettings> = {
+      defaultOrderBy: curr.defaultOrderBy || 'size,mixed,50',
+    };
+    if (curr.defaultMultiThreadStreams === 8) {
+      patch.defaultMultiThreadStreams = 0;
+    }
+    if (curr.defaultCheckers === 16) {
+      patch.defaultCheckers = 8;
+    }
+    updateSettings(patch);
+    setInternalFlag('_migration_speed_defaults_v2', true);
   }
 
   // Mark any jobs left in "running" state from a previous crash/restart as failed
@@ -172,6 +204,7 @@ export interface AppSettings {
   defaultCheckers: number;
   defaultBufferSizeMb: number;
   defaultMultiThreadStreams: number;
+  defaultOrderBy: string;
   defaultFastList: boolean;
   defaultBwlimit: string;
   defaultChecksum: boolean;
@@ -193,13 +226,21 @@ export function getSettings(): AppSettings {
       map[row.key] = row.value_json;
     }
   }
+  const parsedMultiThread =
+    map.defaultMultiThreadStreams !== undefined ? Number(map.defaultMultiThreadStreams) : 0;
+
   return {
     theme: (map.theme as AppSettings['theme']) || 'dark',
     language: (map.language as AppSettings['language']) || 'pt-BR',
     defaultTransfers: Number(map.defaultTransfers) || 8,
-    defaultCheckers: Number(map.defaultCheckers) || 16,
+    defaultCheckers: Number(map.defaultCheckers) || 8,
     defaultBufferSizeMb: Number(map.defaultBufferSizeMb) || 64,
-    defaultMultiThreadStreams: Number(map.defaultMultiThreadStreams) || 8,
+    defaultMultiThreadStreams:
+      Number.isFinite(parsedMultiThread) && parsedMultiThread >= 0 ? parsedMultiThread : 0,
+    defaultOrderBy:
+      typeof map.defaultOrderBy === 'string' && map.defaultOrderBy.trim()
+        ? map.defaultOrderBy.trim()
+        : 'size,mixed,50',
     defaultFastList: map.defaultFastList !== undefined ? Boolean(map.defaultFastList) : true,
     defaultBwlimit: typeof map.defaultBwlimit === 'string' ? map.defaultBwlimit : '',
     defaultChecksum: Boolean(map.defaultChecksum),

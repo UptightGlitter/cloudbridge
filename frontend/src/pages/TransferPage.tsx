@@ -26,12 +26,44 @@ interface TransferPageProps {
   onGoToQueue: () => void;
 }
 
-type SpeedMode = 'safe' | 'balanced' | 'turbo';
+type SpeedMode = 'auto' | 'safe' | 'balanced' | 'turbo';
 
 const SPEED_PROFILE_OPTS: Record<SpeedMode, TransferOptions> = {
-  safe: { transfers: 4, checkers: 8, bufferSizeMb: 32, multiThreadStreams: 4, fastList: false },
-  balanced: { transfers: 8, checkers: 16, bufferSizeMb: 64, multiThreadStreams: 8, fastList: true },
-  turbo: { transfers: 16, checkers: 32, bufferSizeMb: 128, multiThreadStreams: 16, fastList: true },
+  auto: {
+    profile: 'auto',
+    orderBy: 'size,mixed,50',
+    retries: 8,
+  },
+  safe: {
+    profile: 'safe',
+    transfers: 4,
+    checkers: 4,
+    bufferSizeMb: 32,
+    multiThreadStreams: 0,
+    orderBy: 'size,mixed,50',
+    retries: 8,
+    fastList: false,
+  },
+  balanced: {
+    profile: 'balanced',
+    transfers: 8,
+    checkers: 8,
+    bufferSizeMb: 64,
+    multiThreadStreams: 0,
+    orderBy: 'size,mixed,50',
+    retries: 8,
+    fastList: true,
+  },
+  turbo: {
+    profile: 'turbo',
+    transfers: 12,
+    checkers: 12,
+    bufferSizeMb: 64,
+    multiThreadStreams: 0,
+    orderBy: 'size,mixed,50',
+    retries: 8,
+    fastList: true,
+  },
 };
 
 export function TransferPage({
@@ -52,7 +84,7 @@ export function TransferPage({
   const [rightPath, setRightPath] = useState('');
   const [rightSelected, setRightSelected] = useState<FileItem[]>([]);
 
-  const [speedMode, setSpeedMode] = useState<SpeedMode>('turbo');
+  const [speedMode, setSpeedMode] = useState<SpeedMode>('auto');
   const [mobilePane, setMobilePane] = useState<'left' | 'right'>('left');
   const [refreshTick, setRefreshTick] = useState(0);
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -441,14 +473,21 @@ export function TransferPage({
             <div className="flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px]">
               {(
                 [
-                  { id: 'safe', label: 'Seguro 4x', short: '4x' },
-                  { id: 'balanced', label: 'Padrão 8x', short: '8x' },
-                  { id: 'turbo', label: 'Turbo 16x', short: '16x' },
-                ] as Array<{ id: SpeedMode; label: string; short: string }>
+                  {
+                    id: 'auto',
+                    label: 'Auto',
+                    short: 'Auto',
+                    tip: 'Ajusta automaticamente transfers/checkers por provedor (Drime 8x, OneDrive 6x, pCloud 8x, MEGA 4x)',
+                  },
+                  { id: 'safe', label: 'Seguro 4x', short: '4x', tip: '4 transfers / 4 checkers (ideal para MEGA)' },
+                  { id: 'balanced', label: 'Padrão 8x', short: '8x', tip: '8 transfers / 8 checkers / multi-thread 0' },
+                  { id: 'turbo', label: 'Turbo 12x', short: '12x', tip: '12 transfers / 12 checkers' },
+                ] as Array<{ id: SpeedMode; label: string; short: string; tip: string }>
               ).map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
+                  title={opt.tip}
                   onClick={() => setSpeedMode(opt.id)}
                   className={cn(
                     'rounded px-2 py-1 font-mono transition-colors cursor-pointer',

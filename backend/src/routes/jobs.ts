@@ -6,10 +6,13 @@ import { AppError } from '../utils/errors.js';
 
 const transferOptionsSchema = z
   .object({
+    profile: z.enum(['auto', 'safe', 'balanced', 'turbo', 'custom']).optional(),
     transfers: z.coerce.number().int().min(1).max(64).optional(),
     checkers: z.coerce.number().int().min(1).max(64).optional(),
     bufferSizeMb: z.coerce.number().int().min(4).max(512).optional(),
     multiThreadStreams: z.coerce.number().int().min(0).max(32).optional(),
+    orderBy: z.string().max(64).optional(),
+    retries: z.coerce.number().int().min(1).max(20).optional(),
     fastList: z.boolean().optional(),
     bwlimit: z.string().max(32).optional(),
     include: z.array(z.string().max(200)).max(50).optional(),

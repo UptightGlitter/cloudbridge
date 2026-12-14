@@ -285,51 +285,109 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ remote, path, expire }),
     }),
-  uploadFiles: (
+  uploadFiles: async (
     remote: string,
     path: string,
     files: File[],
     onProgress?: (percent: number) => void
-  ): Promise<{ ok: boolean; uploaded: string[] }> =>
-    new Promise((resolve, reject) => {
-      const formData = new FormData();
-      for (const f of files) {
-        formData.append('files', f, f.name);
-      }
-      const xhr = new XMLHttpRequest();
-      const params = new URLSearchParams({ remote, path });
-      xhr.open('POST', `/api/files/upload?${params.toString()}`);
-      xhr.withCredentials = true;
+  ): Promise<{ ok: boolean; uploaded: string[] }> => {
+    if (files.length === 0) {
+      return { ok: true, uploaded: [] };
+    }
 
-      xhr.upload.onprogress = (ev) => {
-        if (ev.lengthComputable && onProgress) {
-          onProgress(Math.round((ev.loaded / ev.total) * 100));
-        }
-      };
-      xhr.onload = () => {
-        if (xhr.status === 502 || xhr.status === 503 || xhr.status === 504) {
-          networkMonitor.reportNetworkFailure();
-        } else {
-          networkMonitor.reportNetworkSuccess();
-        }
-        try {
-          const parsed = JSON.parse(xhr.responseText || '{}');
-          if (xhr.status >= 200 && xhr.status < 300) {
-            void invalidateFolderCache(remote, path);
-            resolve(parsed);
-          } else {
-            reject(new ApiError(parsed.error || 'Erro ao enviar arquivos.', xhr.status, parsed.code));
+    // Interleave largest and smallest files (mirrors --order-by size,mixed,50)
+    // so large uploads saturate bandwidth while small files finish metadata calls in parallel.
+    const sorted = [...files].sort((a, b) => b.size - a.size);
+    const mixed: File[] = [];
+    let lo = 0;
+    let hi = sorted.length - 1;
+    while (lo <= hi) {
+      mixed.push(sorted[lo++]);
+      if (lo <= hi) mixed.push(sorted[hi--]);
+    }
+
+    const totalBytes = Math.max(
+      1,
+      mixed.reduce((acc, f) => acc + Math.max(1, f.size), 0)
+    );
+    const loadedByIdx = new Array<number>(mixed.length).fill(0);
+    const uploaded: string[] = [];
+
+    const reportProgress = () => {
+      if (!onProgress) return;
+      const sum = loadedByIdx.reduce((a, b) => a + b, 0);
+      onProgress(Math.min(100, Math.round((sum / totalBytes) * 100)));
+    };
+
+    const uploadSingle = (file: File, idx: number): Promise<string[]> =>
+      new Promise((resolve, reject) => {
+        const formData = new FormData();
+        formData.append('files', file, file.name);
+        const xhr = new XMLHttpRequest();
+        const params = new URLSearchParams({ remote, path });
+        xhr.open('POST', `/api/files/upload?${params.toString()}`);
+        xhr.withCredentials = true;
+
+        const targetSize = Math.max(1, file.size);
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable) {
+            loadedByIdx[idx] = Math.min(
+              targetSize,
+              Math.round((ev.loaded / Math.max(1, ev.total)) * targetSize)
+            );
+            reportProgress();
           }
-        } catch {
-          reject(new ApiError('Erro ao enviar arquivos.', xhr.status));
-        }
-      };
-      xhr.onerror = () => {
-        networkMonitor.reportNetworkFailure();
-        reject(new ApiError('Sem conexão com o servidor durante o upload.', 0, 'NETWORK_ERROR'));
-      };
-      xhr.send(formData);
-    }),
+        };
+        xhr.onload = () => {
+          if (xhr.status === 502 || xhr.status === 503 || xhr.status === 504) {
+            networkMonitor.reportNetworkFailure();
+          } else {
+            networkMonitor.reportNetworkSuccess();
+          }
+          try {
+            const parsed = JSON.parse(xhr.responseText || '{}') as {
+              uploaded?: string[];
+              error?: string;
+              code?: string;
+            };
+            if (xhr.status >= 200 && xhr.status < 300) {
+              loadedByIdx[idx] = targetSize;
+              reportProgress();
+              resolve(parsed.uploaded ?? [file.name]);
+            } else {
+              reject(
+                new ApiError(parsed.error || 'Erro ao enviar arquivos.', xhr.status, parsed.code)
+              );
+            }
+          } catch {
+            reject(new ApiError('Erro ao enviar arquivos.', xhr.status));
+          }
+        };
+        xhr.onerror = () => {
+          networkMonitor.reportNetworkFailure();
+          reject(new ApiError('Sem conexão com o servidor durante o upload.', 0, 'NETWORK_ERROR'));
+        };
+        xhr.send(formData);
+      });
+
+    const concurrency = Math.min(4, mixed.length);
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < mixed.length) {
+        const idx = cursor++;
+        const names = await uploadSingle(mixed[idx], idx);
+        uploaded.push(...names);
+      }
+    };
+
+    try {
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    } finally {
+      void invalidateFolderCache(remote, path);
+    }
+
+    return { ok: true, uploaded };
+  },
 
   // Jobs
   listJobs: (status = 'all') =>

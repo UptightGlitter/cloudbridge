@@ -86,11 +86,16 @@ export interface TransferItemRef {
   isDir: boolean;
 }
 
+export type SpeedProfileId = 'auto' | 'safe' | 'balanced' | 'turbo' | 'custom';
+
 export interface TransferOptions {
+  profile?: SpeedProfileId;
   transfers?: number;
   checkers?: number;
   bufferSizeMb?: number;
   multiThreadStreams?: number;
+  orderBy?: string;
+  retries?: number;
   fastList?: boolean;
   bwlimit?: string;
   include?: string[];
@@ -194,6 +199,7 @@ export interface AppSettings {
   defaultCheckers: number;
   defaultBufferSizeMb: number;
   defaultMultiThreadStreams: number;
+  defaultOrderBy: string;
   defaultFastList: boolean;
   defaultBwlimit: string;
   defaultChecksum: boolean;

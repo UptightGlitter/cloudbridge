@@ -4,6 +4,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { getSettings, updateSettings } from '../db/database.js';
 import { config } from '../config.js';
 import { rclone } from '../services/rcloneClient.js';
+import { syncRcloneGlobalOptions } from '../services/remoteTuner.js';
 
 const updateSettingsSchema = z.object({
   theme: z.enum(['light', 'dark', 'system']).optional(),
@@ -12,6 +13,7 @@ const updateSettingsSchema = z.object({
   defaultCheckers: z.coerce.number().int().min(1).max(64).optional(),
   defaultBufferSizeMb: z.coerce.number().int().min(4).max(512).optional(),
   defaultMultiThreadStreams: z.coerce.number().int().min(0).max(32).optional(),
+  defaultOrderBy: z.string().max(64).optional(),
   defaultFastList: z.boolean().optional(),
   defaultBwlimit: z.string().max(32).optional(),
   defaultChecksum: z.boolean().optional(),
@@ -68,6 +70,7 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
       });
     }
     const settings = updateSettings(parsed.data);
+    void syncRcloneGlobalOptions().catch(() => undefined);
     return { settings };
   });
 }

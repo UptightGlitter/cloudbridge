@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { config } from '../config.js';
 import { translateRcloneError, AppError } from '../utils/errors.js';
@@ -70,9 +71,13 @@ export interface RcloneTransferConfig {
   BufferSize?: number;
   MultiThreadStreams?: number;
   MultiThreadCutoff?: number;
+  OrderBy?: string;
+  Timeout?: number;
+  ConnectTimeout?: number;
+  LowLevelRetries?: number;
   UseListR?: boolean;
   BwLimit?: string;
-  Checksum?: boolean;
+  CheckSum?: boolean;
   IgnoreExisting?: boolean;
   DryRun?: boolean;
   DeleteMode?: number;
@@ -81,6 +86,7 @@ export interface RcloneTransferConfig {
 export interface RcloneTransferFilter {
   IncludeRule?: string[];
   ExcludeRule?: string[];
+  FilterRule?: string[];
 }
 
 function getAuthHeader(): string {
@@ -120,6 +126,10 @@ export function joinPath(base: string, name: string): string {
   if (!cleanBase) return cleanName;
   if (!cleanName) return cleanBase;
   return `${cleanBase}/${cleanName}`;
+}
+
+export function escapeRcloneGlob(literal: string): string {
+  return literal.replace(/([\\*?[\]{}])/g, '\\$1');
 }
 
 export class RcloneClient {
@@ -209,6 +219,18 @@ export class RcloneClient {
     }
   }
 
+  async clearFsCache(): Promise<void> {
+    try {
+      await this.call('fscache/clear', {}, 10_000);
+    } catch {
+      // Ignore on older versions or transient issues
+    }
+  }
+
+  async setGlobalOptions(mainOpts: Partial<RcloneTransferConfig>): Promise<void> {
+    await this.call('options/set', { main: mainOpts }, 10_000);
+  }
+
   // --- Config / Remotes ---
 
   async listRemotes(): Promise<string[]> {
@@ -241,6 +263,7 @@ export class RcloneClient {
         obscure,
       },
     });
+    await this.clearFsCache();
   }
 
   async updateRemote(
@@ -257,11 +280,13 @@ export class RcloneClient {
         obscure,
       },
     });
+    await this.clearFsCache();
   }
 
   async deleteRemote(name: string): Promise<void> {
     const clean = normalizeRemoteName(name);
     await this.call('config/delete', { name: clean });
+    await this.clearFsCache();
   }
 
   // --- Operations ---
@@ -288,9 +313,13 @@ export class RcloneClient {
   }
 
   async about(remote: string): Promise<RcloneAboutResponse> {
-    return this.call<RcloneAboutResponse>('operations/about', {
-      fs: `${normalizeRemoteName(remote)}:`,
-    }, 20_000);
+    return this.call<RcloneAboutResponse>(
+      'operations/about',
+      {
+        fs: `${normalizeRemoteName(remote)}:`,
+      },
+      20_000
+    );
   }
 
   async mkdir(remote: string, subPath: string): Promise<void> {
@@ -360,7 +389,8 @@ export class RcloneClient {
   }
 
   /**
-   * Streams an uploaded file directly into rclone RC `operations/uploadfile`.
+   * Pipes an uploaded file stream directly into rclone RC `operations/uploadfile`
+   * using chunked multipart streaming with ZERO full-file RAM buffering in Node.js.
    */
   async uploadFile(
     remote: string,
@@ -373,27 +403,41 @@ export class RcloneClient {
     const remoteParam = encodeURIComponent(normalizePath(dirPath));
     const url = `${this.baseUrl}/operations/uploadfile?fs=${fsParam}&remote=${remoteParam}`;
 
-    const chunks: Buffer[] = [];
-    if (Buffer.isBuffer(fileBufferOrStream)) {
-      chunks.push(fileBufferOrStream);
-    } else {
-      for await (const chunk of fileBufferOrStream) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      }
-    }
-    const fileData = Buffer.concat(chunks);
+    const boundary = `----CloudBridgeBoundary${crypto.randomBytes(12).toString('hex')}`;
+    const safeHeaderFilename = filename.replace(/[\r\n"]/g, '_');
+    const safeContentType = (contentType || 'application/octet-stream').replace(/[\r\n]/g, '');
 
-    const form = new FormData();
-    const blob = new Blob([fileData], { type: contentType });
-    form.append('file', blob, filename);
+    const preamble = Buffer.from(
+      `--${boundary}\r\n` +
+        `Content-Disposition: form-data; name="file"; filename="${safeHeaderFilename}"\r\n` +
+        `Content-Type: ${safeContentType}\r\n\r\n`,
+      'utf8'
+    );
+    const epilogue = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+
+    async function* multipartChunks(): AsyncGenerator<Buffer> {
+      yield preamble;
+      if (Buffer.isBuffer(fileBufferOrStream)) {
+        yield fileBufferOrStream;
+      } else {
+        for await (const chunk of fileBufferOrStream) {
+          yield Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        }
+      }
+      yield epilogue;
+    }
+
+    const webBody = Readable.toWeb(Readable.from(multipartChunks())) as unknown as BodyInit;
 
     const response = await fetch(url, {
       method: 'POST',
       headers: {
         Authorization: this.authHeader,
+        'Content-Type': `multipart/form-data; boundary=${boundary}`,
       },
-      body: form,
-    });
+      body: webBody,
+      duplex: 'half',
+    } as RequestInit);
 
     if (!response.ok) {
       const text = await response.text();
@@ -470,7 +514,12 @@ export class RcloneClient {
     if (opts.config && Object.keys(opts.config).length > 0) {
       payload._config = opts.config;
     }
-    if (opts.filter && ((opts.filter.IncludeRule?.length ?? 0) > 0 || (opts.filter.ExcludeRule?.length ?? 0) > 0)) {
+    if (
+      opts.filter &&
+      ((opts.filter.IncludeRule?.length ?? 0) > 0 ||
+        (opts.filter.ExcludeRule?.length ?? 0) > 0 ||
+        (opts.filter.FilterRule?.length ?? 0) > 0)
+    ) {
       payload._filter = opts.filter;
     }
     if (operation === 'move' && opts.deleteEmptySrcDirs) {
