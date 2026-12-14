@@ -6,6 +6,7 @@ import {
   PROVIDERS,
   buildCustomOAuthUrl,
   discoverOneDriveDrive,
+  discoverPcloudHostname,
   exchangeCustomOAuthCode,
   getProviderById,
   parseRcloneConf,
@@ -217,6 +218,11 @@ export async function remotesRoutes(app: FastifyInstance): Promise<void> {
       cleanParams.drive_type = discovered.driveType;
     }
 
+    // Auto-detect pCloud US vs EU hostname so accounts in Europe don't hit error 2094
+    if (provider.rcloneType === 'pcloud' && cleanParams.token) {
+      cleanParams.hostname = await discoverPcloudHostname(cleanParams.token, cleanParams.hostname);
+    }
+
     await rclone.createRemote(name, provider.rcloneType, cleanParams, true);
 
     return reply.code(201).send({
@@ -247,7 +253,7 @@ export async function remotesRoutes(app: FastifyInstance): Promise<void> {
 
     validateOAuthTokenIfPresent(cleanParams);
 
-    // Auto-discover OneDrive drive_id on update if still missing
+    // Auto-discover OneDrive drive_id or pCloud region hostname on update
     const existingCfg = await rclone.getRemoteConfig(cleanName).catch(() => ({} as Record<string, string>));
     if (existingCfg.type === 'onedrive' && !cleanParams.drive_id && !existingCfg.drive_id) {
       const tokenToUse = cleanParams.token || existingCfg.token;
@@ -259,6 +265,16 @@ export async function remotesRoutes(app: FastifyInstance): Promise<void> {
         );
         cleanParams.drive_id = discovered.driveId;
         cleanParams.drive_type = discovered.driveType;
+      }
+    }
+
+    if (existingCfg.type === 'pcloud') {
+      const tokenToUse = cleanParams.token || existingCfg.token;
+      if (tokenToUse) {
+        cleanParams.hostname = await discoverPcloudHostname(
+          tokenToUse,
+          cleanParams.hostname || existingCfg.hostname
+        );
       }
     }
 
@@ -280,7 +296,7 @@ export async function remotesRoutes(app: FastifyInstance): Promise<void> {
     const cleanName = normalizeRemoteName(name);
     const start = Date.now();
     try {
-      // Auto-heal OneDrive remotes missing drive_id before testing
+      // Auto-heal OneDrive (missing drive_id) or pCloud (wrong US/EU hostname) before testing
       const existingCfg = await rclone.getRemoteConfig(cleanName).catch(() => ({} as Record<string, string>));
       if (existingCfg.type === 'onedrive' && !existingCfg.drive_id && existingCfg.token) {
         const discovered = await discoverOneDriveDrive(
@@ -293,6 +309,11 @@ export async function remotesRoutes(app: FastifyInstance): Promise<void> {
           { drive_id: discovered.driveId, drive_type: discovered.driveType },
           true
         );
+      } else if (existingCfg.type === 'pcloud' && existingCfg.token) {
+        const correctHost = await discoverPcloudHostname(existingCfg.token, existingCfg.hostname);
+        if (correctHost !== existingCfg.hostname) {
+          await rclone.updateRemote(cleanName, { hostname: correctHost }, true);
+        }
       }
 
       const items = await rclone.list(cleanName, '', { noModTime: true });

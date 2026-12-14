@@ -830,3 +830,56 @@ export async function discoverOneDriveDrive(
   );
 }
 
+/**
+ * Automatically detects whether a pCloud OAuth token belongs to the US
+ * (`api.pcloud.com`) or EU (`eapi.pcloud.com`) data center to prevent error 2094.
+ */
+export async function discoverPcloudHostname(
+  tokenJson: string,
+  preferredHostname = 'api.pcloud.com'
+): Promise<string> {
+  let accessToken = '';
+  try {
+    const parsed = JSON.parse(tokenJson) as { access_token?: string };
+    accessToken = parsed.access_token || '';
+  } catch {
+    throw new AppError('Token OAuth do pCloud inválido.', 400, 'INVALID_OAUTH_TOKEN');
+  }
+
+  if (!accessToken) {
+    throw new AppError('Token OAuth do pCloud sem access_token.', 400, 'INVALID_OAUTH_TOKEN');
+  }
+
+  const hosts =
+    preferredHostname === 'eapi.pcloud.com'
+      ? ['eapi.pcloud.com', 'api.pcloud.com']
+      : ['api.pcloud.com', 'eapi.pcloud.com'];
+
+  for (const host of hosts) {
+    try {
+      const res = await fetch(`https://${host}/userinfo`, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { result?: number };
+        if (data.result === 0) {
+          return host;
+        }
+      }
+    } catch {
+      // Try next region host
+    }
+  }
+
+  throw new AppError(
+    'Token OAuth do pCloud rejeitado tanto na região EUA (api.pcloud.com) quanto na Europa (eapi.pcloud.com). Gere um novo token executando `rclone authorize "pcloud"` e cole novamente.',
+    401,
+    'PCLOUD_INVALID_TOKEN'
+  );
+}
+
+
