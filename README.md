@@ -145,8 +145,12 @@ Como o container roda em servidor sem navegador gráfico, o CloudBridge resolve 
 
 ## Uso com Proxy Reverso e HTTPS
 
-O CloudBridge já suporta cabeçalhos de proxy reverso (`TRUST_PROXY=true`) e cookies seguros automáticos (`COOKIE_SECURE=auto` ou `true`). Exemplos prontos estão na pasta `deploy/`:
+O CloudBridge já suporta cabeçalhos de proxy reverso (`TRUST_PROXY=true`) e cookies seguros automáticos (`COOKIE_SECURE=auto` ou `true`).
 
+- **Pangolin (padrão no `docker-compose.yml`):** o container `cloudbridge-app` já entra na rede externa `pangolin` (enquanto `cloudbridge-rclone` permanece isolado na rede interna `cloudbridge-net`). No painel do Pangolin, crie um recurso apontando para:
+  - **Protocolo:** `http`
+  - **Host / IP:** `cloudbridge-app`
+  - **Porta:** `8080`
 - **Nginx:** [`deploy/nginx.conf.example`](deploy/nginx.conf.example) *(desativa `proxy_buffering` para SSE e permite uploads grandes)*.
 - **Caddy (HTTPS automático):** [`deploy/Caddyfile.example`](deploy/Caddyfile.example) *(com `flush_interval -1` para SSE em tempo real)*.
 - **Traefik:** [`deploy/docker-compose.traefik.yml`](deploy/docker-compose.traefik.yml):
