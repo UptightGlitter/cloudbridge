@@ -5,6 +5,7 @@ import { rclone, normalizeRemoteName } from '../services/rcloneClient.js';
 import {
   PROVIDERS,
   buildCustomOAuthUrl,
+  discoverOneDriveDrive,
   exchangeCustomOAuthCode,
   getProviderById,
   parseRcloneConf,
@@ -47,11 +48,22 @@ const importConfSchema = z.object({
   selectedNames: z.array(z.string()).optional(),
 });
 
+/**
+ * Extracts and validates the OAuth JSON token even if the user pasted
+ * surrounding `rclone authorize` banner text or line-wrapped terminal output.
+ */
 function validateOAuthTokenIfPresent(parameters: Record<string, string>): void {
   if (parameters.token && parameters.token !== MASKED_PLACEHOLDER) {
-    const trimmed = parameters.token.trim();
+    let candidate = parameters.token.trim();
+    const firstBrace = candidate.indexOf('{');
+    const lastBrace = candidate.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      candidate = candidate.slice(firstBrace, lastBrace + 1);
+    }
+    // Remove accidental line breaks from narrow terminal copy/paste
+    const singleLine = candidate.replace(/[\r\n]+/g, '');
     try {
-      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const parsed = JSON.parse(singleLine) as Record<string, unknown>;
       if (!parsed || typeof parsed !== 'object' || !parsed.access_token) {
         throw new Error('missing access_token');
       }
@@ -194,6 +206,17 @@ export async function remotesRoutes(app: FastifyInstance): Promise<void> {
 
     validateOAuthTokenIfPresent(cleanParams);
 
+    // Auto-discover OneDrive drive_id & drive_type via Microsoft Graph if omitted
+    if (provider.rcloneType === 'onedrive' && !cleanParams.drive_id && cleanParams.token) {
+      const discovered = await discoverOneDriveDrive(
+        cleanParams.token,
+        cleanParams.drive_type,
+        cleanParams.region
+      );
+      cleanParams.drive_id = discovered.driveId;
+      cleanParams.drive_type = discovered.driveType;
+    }
+
     await rclone.createRemote(name, provider.rcloneType, cleanParams, true);
 
     return reply.code(201).send({
@@ -224,6 +247,21 @@ export async function remotesRoutes(app: FastifyInstance): Promise<void> {
 
     validateOAuthTokenIfPresent(cleanParams);
 
+    // Auto-discover OneDrive drive_id on update if still missing
+    const existingCfg = await rclone.getRemoteConfig(cleanName).catch(() => ({} as Record<string, string>));
+    if (existingCfg.type === 'onedrive' && !cleanParams.drive_id && !existingCfg.drive_id) {
+      const tokenToUse = cleanParams.token || existingCfg.token;
+      if (tokenToUse) {
+        const discovered = await discoverOneDriveDrive(
+          tokenToUse,
+          cleanParams.drive_type || existingCfg.drive_type,
+          cleanParams.region || existingCfg.region
+        );
+        cleanParams.drive_id = discovered.driveId;
+        cleanParams.drive_type = discovered.driveType;
+      }
+    }
+
     if (Object.keys(cleanParams).length > 0) {
       await rclone.updateRemote(cleanName, cleanParams, true);
     }
@@ -239,9 +277,25 @@ export async function remotesRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/remotes/:name/test', { preHandler: requireAuth }, async (request) => {
     const { name } = request.params as { name: string };
+    const cleanName = normalizeRemoteName(name);
     const start = Date.now();
     try {
-      const items = await rclone.list(name, '', { noModTime: true });
+      // Auto-heal OneDrive remotes missing drive_id before testing
+      const existingCfg = await rclone.getRemoteConfig(cleanName).catch(() => ({} as Record<string, string>));
+      if (existingCfg.type === 'onedrive' && !existingCfg.drive_id && existingCfg.token) {
+        const discovered = await discoverOneDriveDrive(
+          existingCfg.token,
+          existingCfg.drive_type,
+          existingCfg.region
+        );
+        await rclone.updateRemote(
+          cleanName,
+          { drive_id: discovered.driveId, drive_type: discovered.driveType },
+          true
+        );
+      }
+
+      const items = await rclone.list(cleanName, '', { noModTime: true });
       const latencyMs = Date.now() - start;
       return {
         ok: true,

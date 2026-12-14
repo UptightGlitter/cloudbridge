@@ -118,9 +118,9 @@ export const PROVIDERS: ProviderDefinition[] = [
       },
       {
         key: 'drive_id',
-        label: 'Drive ID (opcional)',
+        label: 'Drive ID (opcional — detectado automaticamente)',
         type: 'text',
-        placeholder: 'Preenchido automaticamente se obtido via rclone.conf',
+        placeholder: 'Deixe em branco para detectar automaticamente via Microsoft Graph',
       },
       {
         key: 'client_id',
@@ -742,3 +742,91 @@ export function parseRcloneConf(content: string): ParsedRcloneSection[] {
 
   return sections;
 }
+
+/**
+ * Automatically discovers OneDrive `drive_id` and `drive_type` using the
+ * Microsoft Graph API so headless `config/create` works without interactive `rclone config`.
+ */
+export async function discoverOneDriveDrive(
+  tokenJson: string,
+  preferredDriveType?: string,
+  region = 'global'
+): Promise<{ driveId: string; driveType: string }> {
+  let accessToken = '';
+  try {
+    const parsed = JSON.parse(tokenJson) as { access_token?: string };
+    accessToken = parsed.access_token || '';
+  } catch {
+    throw new AppError('Token OAuth do OneDrive inválido.', 400, 'INVALID_OAUTH_TOKEN');
+  }
+
+  if (!accessToken) {
+    throw new AppError('Token OAuth do OneDrive sem access_token.', 400, 'INVALID_OAUTH_TOKEN');
+  }
+
+  const graphHosts: Record<string, string> = {
+    global: 'https://graph.microsoft.com',
+    us: 'https://graph.microsoft.us',
+    de: 'https://graph.microsoft.de',
+    cn: 'https://microsoftgraph.chinacloudapi.cn',
+  };
+  const baseUrl = graphHosts[region] || graphHosts.global;
+  const headers = {
+    Authorization: `Bearer ${accessToken}`,
+    Accept: 'application/json',
+  };
+
+  // 1. Try primary /v1.0/me/drive (works for personal & standard OneDrive for Business)
+  const meDriveRes = await fetch(`${baseUrl}/v1.0/me/drive`, {
+    headers,
+    signal: AbortSignal.timeout(15_000),
+  });
+
+  if (meDriveRes.ok) {
+    const data = (await meDriveRes.json()) as { id?: string; driveType?: string };
+    if (data.id) {
+      return {
+        driveId: String(data.id),
+        driveType: data.driveType ? String(data.driveType) : preferredDriveType || 'personal',
+      };
+    }
+  }
+
+  // 2. Fallback to /v1.0/me/drives (lists all drives for Business / SharePoint accounts)
+  const drivesRes = await fetch(`${baseUrl}/v1.0/me/drives`, {
+    headers,
+    signal: AbortSignal.timeout(15_000),
+  });
+
+  if (drivesRes.ok) {
+    const data = (await drivesRes.json()) as {
+      value?: Array<{ id?: string; driveType?: string }>;
+    };
+    const list = (data.value ?? []).filter((d) => Boolean(d.id));
+    if (list.length > 0) {
+      const preferred = preferredDriveType
+        ? list.find((d) => d.driveType?.toLowerCase() === preferredDriveType.toLowerCase())
+        : undefined;
+      const chosen = preferred || list[0];
+      return {
+        driveId: String(chosen.id),
+        driveType: chosen.driveType ? String(chosen.driveType) : preferredDriveType || 'personal',
+      };
+    }
+  }
+
+  if (meDriveRes.status === 401 || drivesRes.status === 401) {
+    throw new AppError(
+      'O token OAuth do OneDrive expirou ou foi recusado pela Microsoft. Execute `rclone authorize "onedrive"` novamente e cole o novo token.',
+      401,
+      'ONEDRIVE_TOKEN_EXPIRED'
+    );
+  }
+
+  throw new AppError(
+    'Não foi possível descobrir o Drive ID do OneDrive automaticamente. Verifique o token OAuth ou informe o Drive ID manualmente.',
+    400,
+    'ONEDRIVE_DRIVE_ID_FAILED'
+  );
+}
+
