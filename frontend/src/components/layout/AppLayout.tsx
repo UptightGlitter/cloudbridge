@@ -13,14 +13,18 @@ import {
   X,
   Search,
   Zap,
+  WifiOff,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useNetwork } from '../../contexts/NetworkContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useEvents } from '../../contexts/EventsContext';
 import { useI18n } from '../../i18n';
 import { formatSpeed } from '../../lib/format';
+import { OFFLINE_ACTION_TOOLTIP } from '../../lib/networkMonitor';
 import { cn } from '../../lib/utils';
-import { Kbd, SpeedSparkline, StatusDot } from '../ui';
+import { Button, Kbd, SpeedSparkline, StatusDot } from '../ui';
 import { CommandPalette } from './CommandPalette';
 
 export type NavTab = 'remotes' | 'explorer' | 'transfer' | 'queue' | 'schedules' | 'settings';
@@ -33,12 +37,15 @@ interface AppLayoutProps {
 }
 
 export function AppLayout({ activeTab, onSelectTab, onOpenRemote, children }: AppLayoutProps) {
-  const { user, logout, usingDefaultPassword } = useAuth();
+  const { user, logout, usingDefaultPassword, offlineShell, refreshUser } = useAuth();
+  const { isOffline, checking, retryConnection } = useNetwork();
   const { resolvedTheme, setTheme } = useTheme();
   const { activeCount, runningCount, aggregateSpeed, speedHistory, connected } = useEvents();
   const { t } = useI18n();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
+
+  const showOfflineBanner = isOffline || offlineShell;
 
   // Global Cmd+K / Ctrl+K shortcut
   useEffect(() => {
@@ -51,6 +58,13 @@ export function AppLayout({ activeTab, onSelectTab, onOpenRemote, children }: Ap
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  const handleRetryConnection = async () => {
+    const ok = await retryConnection();
+    if (ok) {
+      await refreshUser();
+    }
+  };
 
   const navGroups: Array<{
     label: string;
@@ -72,7 +86,12 @@ export function AppLayout({ activeTab, onSelectTab, onOpenRemote, children }: Ap
     {
       label: 'OPERAÇÕES',
       items: [
-        { id: 'queue', label: t.nav.queue, icon: Activity, badge: activeCount > 0 ? activeCount : undefined },
+        {
+          id: 'queue',
+          label: t.nav.queue,
+          icon: Activity,
+          badge: activeCount > 0 ? activeCount : undefined,
+        },
         { id: 'schedules', label: t.nav.schedules, icon: CalendarClock },
       ],
     },
@@ -94,7 +113,7 @@ export function AppLayout({ activeTab, onSelectTab, onOpenRemote, children }: Ap
     <div className="flex h-full flex-col bg-[var(--bg-surface)]">
       {/* Brand header */}
       <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-4">
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent-ink)] text-[var(--accent-ink-fg)]">
             <ArrowLeftRight className="h-3.5 w-3.5" />
           </div>
@@ -102,7 +121,7 @@ export function AppLayout({ activeTab, onSelectTab, onOpenRemote, children }: Ap
             CloudBridge
           </span>
         </div>
-        <span className="font-mono text-[10px] text-[var(--text-muted)]">v1.2</span>
+        <span className="font-mono text-[10px] text-[var(--text-muted)]">v1.3</span>
       </div>
 
       {/* Grouped Navigation */}
@@ -135,7 +154,9 @@ export function AppLayout({ activeTab, onSelectTab, onOpenRemote, children }: Ap
                       <Icon
                         className={cn(
                           'h-4 w-4 transition-colors',
-                          active ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]'
+                          active
+                            ? 'text-[var(--text-primary)]'
+                            : 'text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]'
                         )}
                       />
                       {item.label}
@@ -154,7 +175,7 @@ export function AppLayout({ activeTab, onSelectTab, onOpenRemote, children }: Ap
       </nav>
 
       {/* Live Transfer Telemetry Mini-Widget */}
-      <div className="border-t border-[var(--border-subtle)] p-3 space-y-2.5">
+      <div className="space-y-2.5 border-t border-[var(--border-subtle)] p-3">
         <button
           type="button"
           onClick={() => handleNav('queue')}
@@ -162,14 +183,31 @@ export function AppLayout({ activeTab, onSelectTab, onOpenRemote, children }: Ap
         >
           <div className="flex items-center justify-between text-[11px]">
             <span className="flex items-center gap-1.5 font-mono text-[var(--text-secondary)]">
-              <StatusDot state={runningCount > 0 ? 'ok' : connected ? 'idle' : 'warn'} pulse={runningCount > 0} />
-              {runningCount > 0 ? `${runningCount} ativa(s)` : connected ? 'Engine ociosa' : 'Reconectando'}
+              <StatusDot
+                state={
+                  showOfflineBanner
+                    ? 'warn'
+                    : runningCount > 0
+                      ? 'ok'
+                      : connected
+                        ? 'idle'
+                        : 'warn'
+                }
+                pulse={runningCount > 0 && !showOfflineBanner}
+              />
+              {showOfflineBanner
+                ? 'Modo offline'
+                : runningCount > 0
+                  ? `${runningCount} ativa(s)`
+                  : connected
+                    ? 'Engine ociosa'
+                    : 'Reconectando'}
             </span>
             <span className="font-mono text-[11px] font-semibold text-[var(--text-primary)] tabular-nums">
-              {formatSpeed(aggregateSpeed)}
+              {showOfflineBanner ? 'CACHE' : formatSpeed(aggregateSpeed)}
             </span>
           </div>
-          {runningCount > 0 && (
+          {runningCount > 0 && !showOfflineBanner && (
             <div className="mt-2">
               <SpeedSparkline data={speedHistory} height={26} />
             </div>
@@ -178,19 +216,20 @@ export function AppLayout({ activeTab, onSelectTab, onOpenRemote, children }: Ap
 
         {/* User footer */}
         <div className="flex items-center justify-between px-1">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex min-w-0 items-center gap-2">
             <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[var(--border-strong)] bg-[var(--bg-subtle)] font-mono text-[10px] font-semibold uppercase text-[var(--text-primary)]">
               {user?.username?.slice(0, 2) || 'AD'}
             </div>
             <span className="truncate text-xs font-medium text-[var(--text-secondary)]">
-              {user?.username}
+              {user?.username || 'offline'}
             </span>
           </div>
           <button
             type="button"
+            disabled={showOfflineBanner}
             onClick={() => void logout()}
-            title={t.nav.logout}
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--text-muted)] hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
+            title={showOfflineBanner ? OFFLINE_ACTION_TOOLTIP : t.nav.logout}
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--text-muted)] enabled:hover:bg-red-500/10 enabled:hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5" />
             {t.nav.logout}
@@ -233,9 +272,9 @@ export function AppLayout({ activeTab, onSelectTab, onOpenRemote, children }: Ap
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Crisp Top Utility Bar (CortexUI / ui-kit.ai workbench chrome) */}
+        {/* Top Utility Bar */}
         <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
@@ -246,7 +285,9 @@ export function AppLayout({ activeTab, onSelectTab, onOpenRemote, children }: Ap
             <div className="flex items-center gap-2 text-xs">
               <span className="hidden font-mono text-[var(--text-muted)] sm:inline">cloudbridge</span>
               <span className="hidden text-[var(--text-muted)] sm:inline">/</span>
-              <span className="truncate font-semibold text-[var(--text-primary)]">{currentTabLabel}</span>
+              <span className="truncate font-semibold text-[var(--text-primary)]">
+                {currentTabLabel}
+              </span>
             </div>
           </div>
 
@@ -263,7 +304,7 @@ export function AppLayout({ activeTab, onSelectTab, onOpenRemote, children }: Ap
             </button>
 
             {/* Live Speed Pill when transferring */}
-            {runningCount > 0 && (
+            {runningCount > 0 && !showOfflineBanner && (
               <button
                 type="button"
                 onClick={() => onSelectTab('queue')}
@@ -281,12 +322,43 @@ export function AppLayout({ activeTab, onSelectTab, onOpenRemote, children }: Ap
               title="Alternar tema"
               className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
             >
-              {resolvedTheme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+              {resolvedTheme === 'dark' ? (
+                <Sun className="h-3.5 w-3.5" />
+              ) : (
+                <Moon className="h-3.5 w-3.5" />
+              )}
             </button>
           </div>
         </header>
 
-        {usingDefaultPassword && (
+        {/* Offline / Unreachable Server Banner */}
+        {showOfflineBanner && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-[var(--signal-warn-bg)] px-4 py-2 text-xs text-[var(--signal-warn)]"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <WifiOff className="h-3.5 w-3.5 shrink-0" />
+              <span className="font-semibold">Sem conexão com o servidor</span>
+              <span className="hidden text-[var(--text-secondary)] sm:inline">
+                — navegando pelas listagens salvas localmente.
+              </span>
+            </div>
+            <Button
+              size="xs"
+              variant="outline"
+              loading={checking}
+              onClick={() => void handleRetryConnection()}
+              className="shrink-0"
+            >
+              {!checking && <RefreshCw className="h-3 w-3" />}
+              Tentar novamente
+            </Button>
+          </div>
+        )}
+
+        {usingDefaultPassword && !showOfflineBanner && (
           <div className="flex items-center justify-between gap-3 border-b border-amber-500/25 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-500">
             <span>{t.login.defaultPasswordWarning}</span>
             <button

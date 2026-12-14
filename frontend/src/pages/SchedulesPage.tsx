@@ -36,13 +36,19 @@ export function SchedulesPage({ onGoToQueue }: SchedulesPageProps) {
   const [deleting, setDeleting] = useState(false);
 
   const loadAll = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const [schedRes, remRes] = await Promise.all([api.listSchedules(), api.listRemotes(false)]);
       setSchedules(schedRes.schedules);
       setRemotes(remRes.remotes);
     } catch (err) {
-      toast({ title: err instanceof Error ? err.message : 'Erro ao carregar agendamentos.', variant: 'error' });
+      if (!(err instanceof Error && 'isNetworkError' in err && (err as { isNetworkError?: boolean }).isNetworkError)) {
+        toast({ title: err instanceof Error ? err.message : 'Erro ao carregar agendamentos.', variant: 'error' });
+      }
     } finally {
       setLoading(false);
     }

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeftRight } from 'lucide-react';
 import { api } from '../lib/api';
+import { getCachedRemotes } from '../lib/offlineCache';
 import type { FileItem, RemoteInfo } from '../types';
 import { useI18n } from '../i18n';
+import { useNetwork } from '../contexts/NetworkContext';
 import { Button } from '../components/ui';
 import { FilePane } from '../components/files/FilePane';
 import { TransferWizardModal } from '../components/transfers/TransferWizardModal';
@@ -15,6 +17,7 @@ interface ExplorerPageProps {
 
 export function ExplorerPage({ initialRemote, onGoToTransfer, onGoToQueue }: ExplorerPageProps) {
   const { t } = useI18n();
+  const { isOffline, reconnectTick } = useNetwork();
   const [remotes, setRemotes] = useState<RemoteInfo[]>([]);
   const [remote, setRemote] = useState(initialRemote || '');
   const [path, setPath] = useState('');
@@ -26,16 +29,31 @@ export function ExplorerPage({ initialRemote, onGoToTransfer, onGoToQueue }: Exp
   }>({ open: false, mode: 'copy', items: [] });
 
   useEffect(() => {
-    api
-      .listRemotes(false)
-      .then((res) => {
-        setRemotes(res.remotes);
-        if (!remote && res.remotes.length > 0) {
-          setRemote(initialRemote || res.remotes[0].name);
-        }
-      })
-      .catch(() => undefined);
-  }, [initialRemote, remote]);
+    let cancelled = false;
+
+    const applyRemotes = (list: RemoteInfo[]) => {
+      if (cancelled) return;
+      setRemotes(list);
+      setRemote((curr) => curr || initialRemote || list[0]?.name || '');
+    };
+
+    void getCachedRemotes().then((cached) => {
+      if (cached && cached.remotes.length > 0) {
+        applyRemotes(cached.remotes);
+      }
+    });
+
+    if (!isOffline) {
+      api
+        .listRemotes(false)
+        .then((res) => applyRemotes(res.remotes))
+        .catch(() => undefined);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialRemote, isOffline, reconnectTick]);
 
   useEffect(() => {
     if (initialRemote) {

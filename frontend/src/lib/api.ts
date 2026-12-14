@@ -16,6 +16,15 @@ import type {
   TransferMode,
   TransferOptions,
 } from '../types';
+import { networkMonitor } from './networkMonitor';
+import {
+  invalidateFolderCache,
+  invalidateRemoteCache,
+  setCachedListing,
+  setCachedProviders,
+  setCachedRemotes,
+} from './offlineCache';
+import { getParentPath } from './utils';
 
 export class ApiError extends Error {
   public readonly status: number;
@@ -29,21 +38,65 @@ export class ApiError extends Error {
     this.code = code;
     this.details = details;
   }
+
+  get isNetworkError(): boolean {
+    return (
+      this.status === 0 ||
+      this.code === 'NETWORK_ERROR' ||
+      this.status === 502 ||
+      this.status === 503 ||
+      this.status === 504
+    );
+  }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export function isNetworkFailure(err: unknown): boolean {
+  if (err instanceof ApiError) return err.isNetworkError;
+  if (err instanceof TypeError) return true;
+  return false;
+}
+
+async function request<T>(
+  path: string,
+  init: RequestInit & { timeoutMs?: number } = {}
+): Promise<T> {
+  const { timeoutMs, ...fetchInit } = init;
   const headers: Record<string, string> = {
-    ...(init.headers as Record<string, string> | undefined),
+    ...(fetchInit.headers as Record<string, string> | undefined),
   };
-  if (init.body && !(init.body instanceof FormData) && !headers['Content-Type']) {
+  if (fetchInit.body && !(fetchInit.body instanceof FormData) && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
 
-  const res = await fetch(path, {
-    ...init,
-    credentials: 'include',
-    headers,
-  });
+  let controller: AbortController | undefined;
+  let timer: number | undefined;
+  if (timeoutMs && !fetchInit.signal && typeof window !== 'undefined') {
+    controller = new AbortController();
+    timer = window.setTimeout(() => controller?.abort(), timeoutMs);
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      ...fetchInit,
+      signal: fetchInit.signal ?? controller?.signal,
+      credentials: 'include',
+      headers,
+    });
+  } catch {
+    networkMonitor.reportNetworkFailure();
+    throw new ApiError('Sem conexão com o servidor.', 0, 'NETWORK_ERROR');
+  } finally {
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+    }
+  }
+
+  if (res.status === 502 || res.status === 503 || res.status === 504) {
+    networkMonitor.reportNetworkFailure();
+  } else {
+    networkMonitor.reportNetworkSuccess();
+  }
 
   if (res.status === 204) {
     return {} as T;
@@ -75,13 +128,19 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   // Auth
-  getAuthProviders: () => request<AuthProvidersInfo>('/api/auth/providers'),
-  me: () => request<{ user: AuthUser; usingDefaultPassword: boolean }>('/api/auth/me'),
-  login: (username: string, password: string) =>
-    request<{ user: AuthUser; expiresAt: string; usingDefaultPassword: boolean }>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ username, password }),
+  getAuthProviders: () => request<AuthProvidersInfo>('/api/auth/providers', { timeoutMs: 6000 }),
+  me: () =>
+    request<{ user: AuthUser; usingDefaultPassword: boolean }>('/api/auth/me', {
+      timeoutMs: 6000,
     }),
+  login: (username: string, password: string) =>
+    request<{ user: AuthUser; expiresAt: string; usingDefaultPassword: boolean }>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify({ username, password }),
+      }
+    ),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
   changePassword: (currentPassword: string, newPassword: string) =>
     request<{ ok: boolean }>('/api/auth/password', {
@@ -93,9 +152,18 @@ export const api = {
     request<{ ok: boolean; revoked: number }>('/api/auth/sessions/others', { method: 'DELETE' }),
 
   // Remotes
-  getProviders: () => request<{ providers: ProviderDefinition[] }>('/api/remotes/providers'),
-  listRemotes: (withAbout = false) =>
-    request<{ remotes: RemoteInfo[] }>(`/api/remotes${withAbout ? '?withAbout=1' : ''}`),
+  getProviders: async () => {
+    const res = await request<{ providers: ProviderDefinition[] }>('/api/remotes/providers');
+    void setCachedProviders(res.providers);
+    return res;
+  },
+  listRemotes: async (withAbout = false) => {
+    const res = await request<{ remotes: RemoteInfo[] }>(
+      `/api/remotes${withAbout ? '?withAbout=1' : ''}`
+    );
+    void setCachedRemotes(res.remotes, withAbout);
+    return res;
+  },
   getRemoteAbout: (name: string) =>
     request<RemoteAbout>(`/api/remotes/${encodeURIComponent(name)}/about`),
   createRemote: (name: string, providerId: string, parameters: Record<string, string>) =>
@@ -108,14 +176,24 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ parameters }),
     }),
-  deleteRemote: (name: string) =>
-    request<{ ok: boolean }>(`/api/remotes/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  deleteRemote: async (name: string) => {
+    const res = await request<{ ok: boolean }>(`/api/remotes/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+    });
+    void invalidateRemoteCache(name);
+    return res;
+  },
   testRemote: (name: string) =>
     request<{ ok: boolean; latencyMs: number; rootItemsCount?: number; error?: string }>(
       `/api/remotes/${encodeURIComponent(name)}/test`,
       { method: 'POST' }
     ),
-  buildOAuthUrl: (payload: { providerId: string; clientId: string; redirectUri: string; scope?: string }) =>
+  buildOAuthUrl: (payload: {
+    providerId: string;
+    clientId: string;
+    redirectUri: string;
+    scope?: string;
+  }) =>
     request<{ url: string }>('/api/remotes/oauth/url', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -137,35 +215,71 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ content }) }
     ),
   importConf: (content: string, overwrite: boolean, selectedNames?: string[]) =>
-    request<{ imported: string[]; skipped: string[]; failed: Array<{ name: string; error: string }> }>(
-      '/api/remotes/import',
-      { method: 'POST', body: JSON.stringify({ content, overwrite, selectedNames }) }
-    ),
+    request<{
+      imported: string[];
+      skipped: string[];
+      failed: Array<{ name: string; error: string }>;
+    }>('/api/remotes/import', {
+      method: 'POST',
+      body: JSON.stringify({ content, overwrite, selectedNames }),
+    }),
 
   // Files
-  listFiles: (remote: string, path = '') => {
+  listFiles: async (remote: string, path = '') => {
     const params = new URLSearchParams({ remote, path });
-    return request<{ remote: string; path: string; items: FileItem[] }>(`/api/files/list?${params}`);
+    const res = await request<{ remote: string; path: string; items: FileItem[] }>(
+      `/api/files/list?${params}`
+    );
+    void setCachedListing(remote, path, res.items);
+    return res;
   },
   searchFiles: (remote: string, path: string, q: string) => {
     const params = new URLSearchParams({ remote, path, q });
-    return request<{ remote: string; path: string; items: FileItem[] }>(`/api/files/search?${params}`);
+    return request<{ remote: string; path: string; items: FileItem[] }>(
+      `/api/files/search?${params}`
+    );
   },
-  mkdir: (remote: string, path: string) =>
-    request<{ ok: boolean }>('/api/files/mkdir', {
+  mkdir: async (remote: string, path: string) => {
+    const res = await request<{ ok: boolean }>('/api/files/mkdir', {
       method: 'POST',
       body: JSON.stringify({ remote, path }),
-    }),
-  renameFile: (remote: string, path: string, newName: string, isDir: boolean) =>
-    request<{ ok: boolean; newPath: string }>('/api/files/rename', {
+    });
+    await Promise.all([
+      invalidateFolderCache(remote, getParentPath(path)),
+      invalidateFolderCache(remote, path),
+    ]);
+    return res;
+  },
+  renameFile: async (remote: string, path: string, newName: string, isDir: boolean) => {
+    const res = await request<{ ok: boolean; newPath: string }>('/api/files/rename', {
       method: 'POST',
       body: JSON.stringify({ remote, path, newName, isDir }),
-    }),
-  deleteFiles: (remote: string, items: Array<{ path: string; isDir: boolean }>) =>
-    request<{ ok: boolean; deletedCount: number }>('/api/files/delete', {
+    });
+    await Promise.all([
+      invalidateFolderCache(remote, getParentPath(path)),
+      isDir ? invalidateFolderCache(remote, path, true) : Promise.resolve(),
+    ]);
+    return res;
+  },
+  deleteFiles: async (remote: string, items: Array<{ path: string; isDir: boolean }>) => {
+    const res = await request<{ ok: boolean; deletedCount: number }>('/api/files/delete', {
       method: 'POST',
       body: JSON.stringify({ remote, items }),
-    }),
+    });
+    const parentSet = new Set<string>();
+    const tasks: Array<Promise<void>> = [];
+    for (const item of items) {
+      parentSet.add(getParentPath(item.path));
+      if (item.isDir) {
+        tasks.push(invalidateFolderCache(remote, item.path, true));
+      }
+    }
+    for (const parent of parentSet) {
+      tasks.push(invalidateFolderCache(remote, parent));
+    }
+    await Promise.all(tasks);
+    return res;
+  },
   publicLink: (remote: string, path: string, expire?: string) =>
     request<{ url: string }>('/api/files/publiclink', {
       method: 'POST',
@@ -193,9 +307,15 @@ export const api = {
         }
       };
       xhr.onload = () => {
+        if (xhr.status === 502 || xhr.status === 503 || xhr.status === 504) {
+          networkMonitor.reportNetworkFailure();
+        } else {
+          networkMonitor.reportNetworkSuccess();
+        }
         try {
           const parsed = JSON.parse(xhr.responseText || '{}');
           if (xhr.status >= 200 && xhr.status < 300) {
+            void invalidateFolderCache(remote, path);
             resolve(parsed);
           } else {
             reject(new ApiError(parsed.error || 'Erro ao enviar arquivos.', xhr.status, parsed.code));
@@ -204,13 +324,17 @@ export const api = {
           reject(new ApiError('Erro ao enviar arquivos.', xhr.status));
         }
       };
-      xhr.onerror = () => reject(new ApiError('Erro de rede durante o upload.', 0));
+      xhr.onerror = () => {
+        networkMonitor.reportNetworkFailure();
+        reject(new ApiError('Sem conexão com o servidor durante o upload.', 0, 'NETWORK_ERROR'));
+      };
       xhr.send(formData);
     }),
 
   // Jobs
-  listJobs: (status = 'all') => request<{ jobs: TransferJob[] }>(`/api/jobs?status=${encodeURIComponent(status)}`),
-  createJob: (payload: {
+  listJobs: (status = 'all') =>
+    request<{ jobs: TransferJob[] }>(`/api/jobs?status=${encodeURIComponent(status)}`),
+  createJob: async (payload: {
     mode: TransferMode;
     srcRemote: string;
     srcPath: string;
@@ -218,11 +342,24 @@ export const api = {
     dstPath: string;
     items?: TransferItemRef[];
     options?: TransferOptions;
-  }) =>
-    request<{ job: TransferJob }>('/api/jobs', {
+  }) => {
+    const res = await request<{ job: TransferJob }>('/api/jobs', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+    const tasks: Array<Promise<void>> = [
+      invalidateFolderCache(
+        payload.dstRemote,
+        payload.dstPath,
+        payload.mode === 'sync' || payload.mode === 'mirror'
+      ),
+    ];
+    if (payload.mode === 'move') {
+      tasks.push(invalidateFolderCache(payload.srcRemote, payload.srcPath, true));
+    }
+    await Promise.all(tasks);
+    return res;
+  },
   dryRun: (payload: {
     mode: TransferMode;
     srcRemote: string;
@@ -241,7 +378,8 @@ export const api = {
     request<{ job: TransferJob }>(`/api/jobs/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
   deleteJob: (id: string) =>
     request<{ ok: boolean }>(`/api/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  clearFinishedJobs: () => request<{ ok: boolean; deleted: number }>('/api/jobs', { method: 'DELETE' }),
+  clearFinishedJobs: () =>
+    request<{ ok: boolean; deleted: number }>('/api/jobs', { method: 'DELETE' }),
 
   // Schedules
   listSchedules: () => request<{ schedules: Schedule[] }>('/api/schedules'),
@@ -271,7 +409,9 @@ export const api = {
   deleteSchedule: (id: string) =>
     request<{ ok: boolean }>(`/api/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   runScheduleNow: (id: string) =>
-    request<{ job: TransferJob }>(`/api/schedules/${encodeURIComponent(id)}/run`, { method: 'POST' }),
+    request<{ job: TransferJob }>(`/api/schedules/${encodeURIComponent(id)}/run`, {
+      method: 'POST',
+    }),
   listScheduleRuns: (id: string) =>
     request<{ runs: ScheduleRun[] }>(`/api/schedules/${encodeURIComponent(id)}/runs`),
   previewCron: (cronExpression: string, timezone?: string) =>

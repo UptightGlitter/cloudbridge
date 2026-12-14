@@ -13,11 +13,15 @@ import {
   LayoutGrid,
   List as ListIcon,
   Zap,
+  Loader2,
 } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, isNetworkFailure } from '../lib/api';
+import { OFFLINE_ACTION_TOOLTIP } from '../lib/networkMonitor';
+import { getCachedProviders, getCachedRemotes } from '../lib/offlineCache';
 import type { ProviderDefinition, RemoteInfo } from '../types';
 import { useI18n } from '../i18n';
 import { useToast } from '../contexts/ToastContext';
+import { useNetwork } from '../contexts/NetworkContext';
 import { useEvents } from '../contexts/EventsContext';
 import { formatBytes, formatSpeed } from '../lib/format';
 import { Button, Card, Badge, ProgressBar, ConfirmDialog, StatusDot } from '../components/ui';
@@ -32,11 +36,13 @@ interface RemotesPageProps {
 export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
   const { t } = useI18n();
   const { toast } = useToast();
+  const { isOffline, reconnectTick } = useNetwork();
   const { activeCount, aggregateSpeed } = useEvents();
 
   const [remotes, setRemotes] = useState<RemoteInfo[]>([]);
   const [providers, setProviders] = useState<ProviderDefinition[]>([]);
   const [loading, setLoading] = useState(true);
+  const [revalidating, setRevalidating] = useState(false);
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [testingName, setTestingName] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<
@@ -50,24 +56,54 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
   const [deleting, setDeleting] = useState(false);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const [cachedRemotes, cachedProviders] = await Promise.all([
+      getCachedRemotes(),
+      getCachedProviders(),
+    ]);
+
+    const hadCache = Boolean(cachedRemotes && cachedRemotes.remotes.length > 0);
+    if (cachedRemotes) {
+      setRemotes(cachedRemotes.remotes);
+    }
+    if (cachedProviders) {
+      setProviders(cachedProviders);
+    }
+    if (hadCache) {
+      setLoading(false);
+    }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setLoading(false);
+      setRevalidating(false);
+      return;
+    }
+
+    if (hadCache) {
+      setRevalidating(true);
+    } else {
+      setLoading(true);
+    }
+
     try {
       const [provRes, remRes] = await Promise.all([api.getProviders(), api.listRemotes(true)]);
       setProviders(provRes.providers);
       setRemotes(remRes.remotes);
     } catch (err) {
-      toast({
-        title: err instanceof Error ? err.message : 'Erro ao carregar nuvens.',
-        variant: 'error',
-      });
+      if (!isNetworkFailure(err)) {
+        toast({
+          title: err instanceof Error ? err.message : 'Erro ao carregar nuvens.',
+          variant: 'error',
+        });
+      }
     } finally {
       setLoading(false);
+      setRevalidating(false);
     }
   }, [toast]);
 
   useEffect(() => {
     void loadData();
-  }, [loadData]);
+  }, [loadData, reconnectTick]);
 
   const totals = useMemo(() => {
     let totalCapacity = 0;
@@ -90,6 +126,7 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
   }, [remotes]);
 
   const handleTest = async (name: string) => {
+    if (isOffline) return;
     setTestingName(name);
     try {
       const res = await api.testRemote(name);
@@ -116,7 +153,7 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
   };
 
   const handleDelete = async () => {
-    if (!deletingRemote) return;
+    if (!deletingRemote || isOffline) return;
     setDeleting(true);
     try {
       await api.deleteRemote(deletingRemote.name);
@@ -124,7 +161,10 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
       setDeletingRemote(null);
       await loadData();
     } catch (err) {
-      toast({ title: err instanceof Error ? err.message : 'Erro ao remover nuvem.', variant: 'error' });
+      toast({
+        title: err instanceof Error ? err.message : 'Erro ao remover nuvem.',
+        variant: 'error',
+      });
     } finally {
       setDeleting(false);
     }
@@ -145,9 +185,17 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-            {t.remotes.title}
-          </h1>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+              {t.remotes.title}
+            </h1>
+            {revalidating && (
+              <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--text-muted)]">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                atualizando…
+              </span>
+            )}
+          </div>
           <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{t.remotes.subtitle}</p>
         </div>
 
@@ -181,16 +229,31 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
             </button>
           </div>
 
-          <Button variant="outline" size="sm" onClick={() => void loadData()} loading={loading}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={isOffline}
+            title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.common.refresh}
+            onClick={() => void loadData()}
+            loading={loading || revalidating}
+          >
             <RefreshCw className="h-3.5 w-3.5" />
             {t.common.refresh}
           </Button>
-          <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={isOffline}
+            title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.remotes.importConf}
+            onClick={() => setImportOpen(true)}
+          >
             <Upload className="h-3.5 w-3.5" />
             {t.remotes.importConf}
           </Button>
           <Button
             size="sm"
+            disabled={isOffline}
+            title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.remotes.addCloud}
             onClick={() => {
               setEditingRemote(null);
               setWizardOpen(true);
@@ -202,7 +265,7 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
         </div>
       </div>
 
-      {/* CortexUI-style Hairline Telemetry Strip */}
+      {/* Hairline Telemetry Strip */}
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--border-subtle)] lg:grid-cols-4">
         <div className="bg-[var(--bg-surface)] px-4 py-3.5">
           <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
@@ -254,11 +317,13 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
           </div>
           <div className="mt-1.5 flex items-baseline gap-2">
             <span className="inline-flex items-center gap-1.5 text-2xl font-semibold tracking-tight text-[var(--text-primary)] tabular-nums">
-              {aggregateSpeed > 0 && <Zap className="h-4 w-4 text-[var(--signal-ok)]" />}
-              {formatSpeed(aggregateSpeed)}
+              {aggregateSpeed > 0 && !isOffline && (
+                <Zap className="h-4 w-4 text-[var(--signal-ok)]" />
+              )}
+              {isOffline ? '—' : formatSpeed(aggregateSpeed)}
             </span>
             <span className="font-mono text-[11px] text-[var(--text-muted)]">
-              {activeCount} na fila
+              {isOffline ? 'offline' : `${activeCount} na fila`}
             </span>
           </div>
         </div>
@@ -280,11 +345,19 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
           <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
             <Cloud className="h-6 w-6" />
           </div>
-          <h2 className="text-base font-semibold text-[var(--text-primary)]">{t.remotes.emptyTitle}</h2>
-          <p className="mt-1 max-w-md text-xs text-[var(--text-secondary)]">{t.remotes.emptyDesc}</p>
+          <h2 className="text-base font-semibold text-[var(--text-primary)]">
+            {isOffline ? 'Nenhuma nuvem salva no cache offline' : t.remotes.emptyTitle}
+          </h2>
+          <p className="mt-1 max-w-md text-xs text-[var(--text-secondary)]">
+            {isOffline
+              ? 'Conecte-se ao servidor ao menos uma vez para sincronizar suas nuvens e listagens.'
+              : t.remotes.emptyDesc}
+          </p>
           <div className="mt-6 flex flex-wrap justify-center gap-2">
             <Button
               size="sm"
+              disabled={isOffline}
+              title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.remotes.addCloud}
               onClick={() => {
                 setEditingRemote(null);
                 setWizardOpen(true);
@@ -293,7 +366,13 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
               <Plus className="h-3.5 w-3.5" />
               {t.remotes.addCloud}
             </Button>
-            <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={isOffline}
+              title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.remotes.importConf}
+              onClick={() => setImportOpen(true)}
+            >
               <Upload className="h-3.5 w-3.5" />
               {t.remotes.importConf}
             </Button>
@@ -318,7 +397,7 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
               >
                 <div>
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex min-w-0 items-center gap-3">
                       <div
                         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-white/10 text-white"
                         style={{ backgroundColor: color }}
@@ -335,14 +414,24 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
                             {remote.name}
                           </h3>
                           <StatusDot
-                            state={testRes ? (testRes.ok ? 'ok' : 'error') : about?.supported ? 'ok' : 'idle'}
+                            state={
+                              isOffline
+                                ? 'warn'
+                                : testRes
+                                  ? testRes.ok
+                                    ? 'ok'
+                                    : 'error'
+                                  : about?.supported
+                                    ? 'ok'
+                                    : 'idle'
+                            }
                           />
                         </div>
                         <div className="mt-1 flex items-center gap-1.5">
-                          <Badge variant="neutral" className="font-mono uppercase text-[10px]">
+                          <Badge variant="neutral" className="font-mono text-[10px] uppercase">
                             {remote.provider}
                           </Badge>
-                          {testRes && (
+                          {testRes && !isOffline && (
                             <Badge variant={testRes.ok ? 'green' : 'red'} className="font-mono">
                               {testRes.ok ? `${testRes.latencyMs}ms` : 'Erro'}
                             </Badge>
@@ -355,7 +444,8 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
                       <Button
                         variant="ghost"
                         size="icon"
-                        title={t.common.edit}
+                        disabled={isOffline}
+                        title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.common.edit}
                         onClick={() => {
                           setEditingRemote(remote);
                           setWizardOpen(true);
@@ -366,9 +456,10 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
                       <Button
                         variant="ghost"
                         size="icon"
-                        title={t.common.delete}
+                        disabled={isOffline}
+                        title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.common.delete}
                         onClick={() => setDeletingRemote(remote)}
-                        className="hover:text-red-500"
+                        className="enabled:hover:text-red-500"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
@@ -382,7 +473,10 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
                         <div className="flex items-baseline justify-between font-mono text-xs">
                           <span className="text-[var(--text-primary)] tabular-nums">
                             {formatBytes(used)}
-                            <span className="text-[var(--text-muted)]"> / {formatBytes(total)}</span>
+                            <span className="text-[var(--text-muted)]">
+                              {' '}
+                              / {formatBytes(total)}
+                            </span>
                           </span>
                           <span className="font-semibold text-[var(--text-primary)] tabular-nums">
                             {pct}%
@@ -398,7 +492,8 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
                       </div>
                     ) : about?.supported && used > 0 ? (
                       <div className="rounded-md bg-[var(--bg-subtle)] px-3 py-2 font-mono text-xs text-[var(--text-secondary)]">
-                        {t.remotes.used}: <strong className="text-[var(--text-primary)]">{formatBytes(used)}</strong>
+                        {t.remotes.used}:{' '}
+                        <strong className="text-[var(--text-primary)]">{formatBytes(used)}</strong>
                       </div>
                     ) : (
                       <div className="rounded-md bg-[var(--bg-subtle)] px-3 py-2 text-[11px] text-[var(--text-muted)]">
@@ -424,6 +519,8 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
                   <Button
                     size="sm"
                     variant="outline"
+                    disabled={isOffline}
+                    title={isOffline ? OFFLINE_ACTION_TOOLTIP : 'Testar conexão'}
                     loading={testingName === remote.name}
                     onClick={() => void handleTest(remote.name)}
                   >
@@ -436,7 +533,7 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
           })}
         </div>
       ) : (
-        /* CortexUI Data Table view */
+        /* Data Table view */
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
@@ -457,20 +554,30 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
                   const pct = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
                   const testRes = testResults[remote.name];
                   return (
-                    <tr key={remote.name} className="hover:bg-[var(--bg-subtle)]/50 transition-colors">
-                      <td className="px-4 py-3 font-medium text-[var(--text-primary)]">{remote.name}</td>
+                    <tr
+                      key={remote.name}
+                      className="transition-colors hover:bg-[var(--bg-subtle)]/50"
+                    >
+                      <td className="px-4 py-3 font-medium text-[var(--text-primary)]">
+                        {remote.name}
+                      </td>
                       <td className="px-4 py-3">
-                        <Badge variant="neutral" className="font-mono uppercase text-[10px]">
+                        <Badge variant="neutral" className="font-mono text-[10px] uppercase">
                           {remote.provider}
                         </Badge>
                       </td>
-                      <td className="px-4 py-3 font-mono tabular-nums text-[var(--text-secondary)]">
+                      <td className="px-4 py-3 font-mono text-[var(--text-secondary)] tabular-nums">
                         {about?.supported && total > 0
                           ? `${formatBytes(used)} / ${formatBytes(total)} (${pct}%)`
                           : '—'}
                       </td>
                       <td className="px-4 py-3">
-                        {testRes ? (
+                        {isOffline ? (
+                          <span className="inline-flex items-center gap-1.5 text-[var(--signal-warn)]">
+                            <StatusDot state="warn" />
+                            Cache offline
+                          </span>
+                        ) : testRes ? (
                           <Badge variant={testRes.ok ? 'green' : 'red'} className="font-mono">
                             {testRes.ok ? `OK · ${testRes.latencyMs}ms` : 'Erro'}
                           </Badge>
@@ -483,12 +590,18 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex items-center gap-1">
-                          <Button size="xs" variant="secondary" onClick={() => onOpenExplorer(remote.name)}>
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            onClick={() => onOpenExplorer(remote.name)}
+                          >
                             Abrir
                           </Button>
                           <Button
                             size="xs"
                             variant="outline"
+                            disabled={isOffline}
+                            title={isOffline ? OFFLINE_ACTION_TOOLTIP : 'Testar conexão'}
                             loading={testingName === remote.name}
                             onClick={() => void handleTest(remote.name)}
                           >
@@ -497,6 +610,8 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
                           <Button
                             size="icon"
                             variant="ghost"
+                            disabled={isOffline}
+                            title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.common.edit}
                             onClick={() => {
                               setEditingRemote(remote);
                               setWizardOpen(true);
@@ -504,8 +619,14 @@ export function RemotesPage({ onOpenExplorer }: RemotesPageProps) {
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>
-                          <Button size="icon" variant="ghost" onClick={() => setDeletingRemote(remote)}>
-                            <Trash2 className="h-3.5 w-3.5 hover:text-red-500" />
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            disabled={isOffline}
+                            title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.common.delete}
+                            onClick={() => setDeletingRemote(remote)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
                           </Button>
                         </div>
                       </td>

@@ -25,6 +25,18 @@ import { AppError, sanitizeErrorString } from './utils/errors.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const NO_CACHE_BASENAMES = new Set([
+  'index.html',
+  'sw.js',
+  'sw-cleanup.js',
+  'registerSW.js',
+  'manifest.webmanifest',
+]);
+
+function isNoCachePwaFile(baseName: string): boolean {
+  return NO_CACHE_BASENAMES.has(baseName) || /^workbox-[\w.-]+\.js$/.test(baseName);
+}
+
 async function buildServer() {
   const app = Fastify({
     trustProxy: config.trustProxy,
@@ -161,13 +173,49 @@ async function buildServer() {
       root: staticDir,
       prefix: '/',
       wildcard: false,
+      cacheControl: false,
+      setHeaders: (res, filePath) => {
+        const rel = path.relative(staticDir, filePath).replace(/\\/g, '/');
+        const base = path.basename(filePath);
+        if (isNoCachePwaFile(base)) {
+          res.setHeader('Cache-Control', 'no-cache, max-age=0, must-revalidate');
+        } else if (rel.startsWith('assets/')) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else {
+          res.setHeader('Cache-Control', 'public, max-age=3600');
+        }
+      },
     });
 
     app.setNotFoundHandler((request, reply) => {
-      if (request.url.startsWith('/api/')) {
+      const urlPath = request.url.split('?')[0] || '/';
+
+      if (urlPath === '/api' || urlPath.startsWith('/api/')) {
         return reply.code(404).send({ error: 'Endpoint não encontrado.', code: 'NOT_FOUND' });
       }
-      return reply.sendFile('index.html');
+
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return reply.code(404).type('text/plain; charset=utf-8').send('Not Found');
+      }
+
+      const baseName = path.posix.basename(urlPath);
+      const hasExtension = path.posix.extname(urlPath) !== '';
+      if (urlPath.startsWith('/assets/') || isNoCachePwaFile(baseName) || hasExtension) {
+        return reply
+          .code(404)
+          .header('Cache-Control', 'no-store')
+          .type('text/plain; charset=utf-8')
+          .send('Not Found');
+      }
+
+      const accept = request.headers.accept || '';
+      if (!accept.includes('text/html')) {
+        return reply.code(404).type('text/plain; charset=utf-8').send('Not Found');
+      }
+
+      return reply
+        .header('Cache-Control', 'no-cache, max-age=0, must-revalidate')
+        .sendFile('index.html');
     });
   }
 

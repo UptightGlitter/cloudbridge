@@ -15,6 +15,8 @@ import {
 import type { NavTab } from './AppLayout';
 import type { RemoteInfo } from '../../types';
 import { api } from '../../lib/api';
+import { getCachedRemotes } from '../../lib/offlineCache';
+import { useNetwork } from '../../contexts/NetworkContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useI18n } from '../../i18n';
 import { Kbd } from '../ui';
@@ -38,6 +40,7 @@ interface CommandPaletteProps {
 
 export function CommandPalette({ open, onClose, onSelectTab, onOpenRemote }: CommandPaletteProps) {
   const { resolvedTheme, setTheme } = useTheme();
+  const { isOffline } = useNetwork();
   const { language, setLanguage, t } = useI18n();
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
@@ -49,11 +52,27 @@ export function CommandPalette({ open, onClose, onSelectTab, onOpenRemote }: Com
     setQuery('');
     setActiveIdx(0);
     setTimeout(() => inputRef.current?.focus(), 10);
-    api
-      .listRemotes(false)
-      .then((res) => setRemotes(res.remotes))
-      .catch(() => undefined);
-  }, [open]);
+
+    let cancelled = false;
+    void getCachedRemotes().then((cached) => {
+      if (!cancelled && cached) {
+        setRemotes(cached.remotes);
+      }
+    });
+
+    if (!isOffline) {
+      api
+        .listRemotes(false)
+        .then((res) => {
+          if (!cancelled) setRemotes(res.remotes);
+        })
+        .catch(() => undefined);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, isOffline]);
 
   const items = useMemo<CommandItem[]>(() => {
     const nav: CommandItem[] = [

@@ -9,9 +9,12 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { OFFLINE_ACTION_TOOLTIP } from '../lib/networkMonitor';
+import { getCachedRemotes } from '../lib/offlineCache';
 import type { FileItem, RemoteInfo, TransferItemRef, TransferOptions } from '../types';
 import { useI18n } from '../i18n';
 import { useToast } from '../contexts/ToastContext';
+import { useNetwork } from '../contexts/NetworkContext';
 import { Button, Modal } from '../components/ui';
 import { FilePane, type CrossPaneDragPayload } from '../components/files/FilePane';
 import { TransferWizardModal } from '../components/transfers/TransferWizardModal';
@@ -38,6 +41,7 @@ export function TransferPage({
 }: TransferPageProps) {
   const { t } = useI18n();
   const { toast } = useToast();
+  const { isOffline, reconnectTick } = useNetwork();
 
   const [remotes, setRemotes] = useState<RemoteInfo[]>([]);
   const [leftRemote, setLeftRemote] = useState(initialLeftRemote);
@@ -63,20 +67,37 @@ export function TransferPage({
   const [dropping, setDropping] = useState(false);
 
   useEffect(() => {
-    api
-      .listRemotes(false)
-      .then((res) => {
-        setRemotes(res.remotes);
-        if (!leftRemote && res.remotes.length > 0) {
-          setLeftRemote(initialLeftRemote || res.remotes[0].name);
-        }
-        if (!rightRemote && res.remotes.length > 0) {
-          const second = res.remotes.find((r) => r.name !== (initialLeftRemote || res.remotes[0].name));
-          setRightRemote(second ? second.name : res.remotes[0].name);
-        }
-      })
-      .catch(() => undefined);
-  }, [initialLeftRemote, leftRemote, rightRemote]);
+    let cancelled = false;
+
+    const applyRemotes = (list: RemoteInfo[]) => {
+      if (cancelled || list.length === 0) return;
+      setRemotes(list);
+      const preferredLeft = initialLeftRemote || list[0].name;
+      setLeftRemote((curr) => curr || preferredLeft);
+      setRightRemote((curr) => {
+        if (curr) return curr;
+        const second = list.find((r) => r.name !== preferredLeft);
+        return second ? second.name : list[0].name;
+      });
+    };
+
+    void getCachedRemotes().then((cached) => {
+      if (cached && cached.remotes.length > 0) {
+        applyRemotes(cached.remotes);
+      }
+    });
+
+    if (!isOffline) {
+      api
+        .listRemotes(false)
+        .then((res) => applyRemotes(res.remotes))
+        .catch(() => undefined);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialLeftRemote, isOffline, reconnectTick]);
 
   const enqueueQuickTransfer = async (
     mode: 'copy' | 'move',
@@ -86,6 +107,10 @@ export function TransferPage({
     dstPath: string,
     items: TransferItemRef[]
   ) => {
+    if (isOffline) {
+      toast({ title: OFFLINE_ACTION_TOOLTIP, variant: 'warning' });
+      return;
+    }
     if (!srcRemote || !dstRemote) {
       toast({ title: 'Selecione as duas nuvens antes de transferir.', variant: 'warning' });
       return;
@@ -115,7 +140,10 @@ export function TransferPage({
       setRightSelected([]);
       setTimeout(() => setRefreshTick((n) => n + 1), 1500);
     } catch (err) {
-      toast({ title: err instanceof Error ? err.message : 'Erro ao iniciar transferência.', variant: 'error' });
+      toast({
+        title: err instanceof Error ? err.message : 'Erro ao iniciar transferência.',
+        variant: 'error',
+      });
     } finally {
       setDropping(false);
     }
@@ -126,6 +154,10 @@ export function TransferPage({
     dstRemote: string,
     dstPath: string
   ) => {
+    if (isOffline) {
+      toast({ title: OFFLINE_ACTION_TOOLTIP, variant: 'warning' });
+      return;
+    }
     setPendingDrop({
       srcRemote: payload.srcRemote,
       srcPath: payload.srcPath,
@@ -149,23 +181,41 @@ export function TransferPage({
   const activeMobileSrcPath = mobilePane === 'left' ? leftPath : rightPath;
   const activeMobileDstRemote = mobilePane === 'left' ? rightRemote : leftRemote;
   const activeMobileDstPath = mobilePane === 'left' ? rightPath : leftPath;
+  const mobileDstLabel = activeMobileDstRemote
+    ? `${activeMobileDstRemote}:/${activeMobileDstPath}`
+    : 'Selecione o destino (B)';
 
   return (
     <div className="mx-auto flex h-[calc(100dvh-5.25rem)] max-w-[1680px] flex-col gap-2.5 sm:gap-3">
       {/* Header */}
       <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <h1 className="truncate text-lg font-semibold tracking-tight text-[var(--text-primary)] sm:text-xl">
+        <div className="min-w-0 flex-1">
+          <h1
+            title={t.transfer.title}
+            className="truncate text-[15px] font-semibold tracking-tight text-[var(--text-primary)] sm:text-xl"
+          >
             {t.transfer.title}
           </h1>
-          <p className="hidden text-xs text-[var(--text-secondary)] sm:block">{t.transfer.subtitle}</p>
+          <p className="hidden text-xs text-[var(--text-secondary)] sm:block">
+            {t.transfer.subtitle}
+          </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          <Button variant="outline" size="sm" onClick={handleSwapPanes} title={t.transfer.swapPanes}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleSwapPanes}
+            title={t.transfer.swapPanes}
+          >
             <ArrowLeftRight className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">{t.transfer.swapPanes}</span>
           </Button>
-          <Button size="sm" onClick={() => setWizardOpen(true)}>
+          <Button
+            size="sm"
+            disabled={isOffline}
+            title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.transfer.wizardBtn}
+            onClick={() => setWizardOpen(true)}
+          >
             <Wand2 className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">{t.transfer.wizardBtn}</span>
             <span className="sm:hidden">Assistente</span>
@@ -219,164 +269,206 @@ export function TransferPage({
       </div>
 
       {/* Transfer Bridge & Speed Profile Bar */}
-      <div className="cb-surface flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-2 sm:px-3">
-        {/* Desktop 4-direction buttons */}
-        <div className="hidden flex-wrap items-center gap-1.5 lg:flex">
-          <Button
-            size="xs"
-            disabled={!leftRemote || !rightRemote || leftSelected.length === 0}
-            onClick={() =>
-              void enqueueQuickTransfer(
-                'copy',
-                leftRemote,
-                leftPath,
-                rightRemote,
-                rightPath,
-                leftSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
-              )
-            }
+      <div className="cb-surface flex flex-col gap-1.5 rounded-lg px-2.5 py-2 sm:px-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between lg:gap-2">
+        {/* Mobile destination readout strip (keeps action buttons short and single-line) */}
+        <div className="flex items-center justify-between gap-2 text-[11px] lg:hidden">
+          <span
+            title={mobileDstLabel}
+            className="min-w-0 flex-1 truncate font-mono text-[var(--text-muted)]"
           >
-            <Copy className="h-3.5 w-3.5" />
-            {t.transfer.copyRight}
-            {leftSelected.length > 0 && ` (${leftSelected.length})`}
-          </Button>
-
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={!leftRemote || !rightRemote || leftSelected.length === 0}
-            onClick={() =>
-              void enqueueQuickTransfer(
-                'move',
-                leftRemote,
-                leftPath,
-                rightRemote,
-                rightPath,
-                leftSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
-              )
-            }
-          >
-            <MoveRight className="h-3.5 w-3.5" />
-            {t.transfer.moveRight}
-          </Button>
-
-          <div className="mx-1 h-4 w-px bg-[var(--border-subtle)]" />
-
-          <Button
-            size="xs"
-            disabled={!leftRemote || !rightRemote || rightSelected.length === 0}
-            onClick={() =>
-              void enqueueQuickTransfer(
-                'copy',
-                rightRemote,
-                rightPath,
-                leftRemote,
-                leftPath,
-                rightSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
-              )
-            }
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            {t.transfer.copyLeft}
-            {rightSelected.length > 0 && ` (${rightSelected.length})`}
-          </Button>
-
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={!leftRemote || !rightRemote || rightSelected.length === 0}
-            onClick={() =>
-              void enqueueQuickTransfer(
-                'move',
-                rightRemote,
-                rightPath,
-                leftRemote,
-                leftPath,
-                rightSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
-              )
-            }
-          >
-            {t.transfer.moveLeft}
-          </Button>
-        </div>
-
-        {/* Mobile adaptive action buttons (shows active direction cleanly) */}
-        <div className="flex flex-1 items-center gap-1.5 lg:hidden">
-          <Button
-            size="xs"
-            disabled={!activeMobileSrcRemote || !activeMobileDstRemote || activeMobileSelected.length === 0}
-            onClick={() =>
-              void enqueueQuickTransfer(
-                'copy',
-                activeMobileSrcRemote,
-                activeMobileSrcPath,
-                activeMobileDstRemote,
-                activeMobileDstPath,
-                activeMobileSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
-              )
-            }
-          >
-            <Copy className="h-3.5 w-3.5" />
-            Copiar{activeMobileSelected.length > 0 ? ` (${activeMobileSelected.length})` : ''} →{' '}
-            {activeMobileDstRemote || 'B'}
-          </Button>
-
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={!activeMobileSrcRemote || !activeMobileDstRemote || activeMobileSelected.length === 0}
-            onClick={() =>
-              void enqueueQuickTransfer(
-                'move',
-                activeMobileSrcRemote,
-                activeMobileSrcPath,
-                activeMobileDstRemote,
-                activeMobileDstPath,
-                activeMobileSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
-              )
-            }
-          >
-            <MoveRight className="h-3.5 w-3.5" />
-            Mover
-          </Button>
-        </div>
-
-        {/* Speed Profile Segmented Switch */}
-        <div className="flex items-center gap-2">
-          <span className="hidden items-center gap-1 font-mono text-[10px] uppercase text-[var(--text-muted)] md:inline-flex">
-            <Zap className="h-3 w-3 text-[var(--signal-ok)]" />
-            Perfil:
+            Destino:{' '}
+            <strong className="font-semibold text-[var(--text-primary)]">
+              {activeMobileDstRemote
+                ? `${activeMobileDstRemote}:${activeMobileDstPath ? `/${activeMobileDstPath}` : '/'}`
+                : '—'}
+            </strong>
           </span>
-          <div className="flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px]">
-            {(
-              [
-                { id: 'safe', label: 'Seguro 4x', short: '4x' },
-                { id: 'balanced', label: 'Padrão 8x', short: '8x' },
-                { id: 'turbo', label: 'Turbo 16x', short: '16x' },
-              ] as Array<{ id: SpeedMode; label: string; short: string }>
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setSpeedMode(opt.id)}
-                className={cn(
-                  'rounded px-2 py-1 font-mono transition-colors cursor-pointer',
-                  speedMode === opt.id
-                    ? 'bg-[var(--accent-ink)] text-[var(--accent-ink-fg)] font-semibold'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                )}
-              >
-                <span className="hidden sm:inline">{opt.label}</span>
-                <span className="sm:hidden">{opt.short}</span>
-              </button>
-            ))}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Desktop 4-direction buttons */}
+          <div className="hidden flex-wrap items-center gap-1.5 lg:flex">
+            <Button
+              size="xs"
+              disabled={isOffline || !leftRemote || !rightRemote || leftSelected.length === 0}
+              title={isOffline ? OFFLINE_ACTION_TOOLTIP : undefined}
+              onClick={() =>
+                void enqueueQuickTransfer(
+                  'copy',
+                  leftRemote,
+                  leftPath,
+                  rightRemote,
+                  rightPath,
+                  leftSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
+                )
+              }
+            >
+              <Copy className="h-3.5 w-3.5" />
+              {t.transfer.copyRight}
+              {leftSelected.length > 0 && ` (${leftSelected.length})`}
+            </Button>
+
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={isOffline || !leftRemote || !rightRemote || leftSelected.length === 0}
+              title={isOffline ? OFFLINE_ACTION_TOOLTIP : undefined}
+              onClick={() =>
+                void enqueueQuickTransfer(
+                  'move',
+                  leftRemote,
+                  leftPath,
+                  rightRemote,
+                  rightPath,
+                  leftSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
+                )
+              }
+            >
+              <MoveRight className="h-3.5 w-3.5" />
+              {t.transfer.moveRight}
+            </Button>
+
+            <div className="mx-1 h-4 w-px bg-[var(--border-subtle)]" />
+
+            <Button
+              size="xs"
+              disabled={isOffline || !leftRemote || !rightRemote || rightSelected.length === 0}
+              title={isOffline ? OFFLINE_ACTION_TOOLTIP : undefined}
+              onClick={() =>
+                void enqueueQuickTransfer(
+                  'copy',
+                  rightRemote,
+                  rightPath,
+                  leftRemote,
+                  leftPath,
+                  rightSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
+                )
+              }
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              {t.transfer.copyLeft}
+              {rightSelected.length > 0 && ` (${rightSelected.length})`}
+            </Button>
+
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={isOffline || !leftRemote || !rightRemote || rightSelected.length === 0}
+              title={isOffline ? OFFLINE_ACTION_TOOLTIP : undefined}
+              onClick={() =>
+                void enqueueQuickTransfer(
+                  'move',
+                  rightRemote,
+                  rightPath,
+                  leftRemote,
+                  leftPath,
+                  rightSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
+                )
+              }
+            >
+              {t.transfer.moveLeft}
+            </Button>
+          </div>
+
+          {/* Mobile compact single-line action buttons */}
+          <div className="flex items-center gap-1.5 lg:hidden">
+            <Button
+              size="xs"
+              className="whitespace-nowrap"
+              disabled={
+                isOffline ||
+                !activeMobileSrcRemote ||
+                !activeMobileDstRemote ||
+                activeMobileSelected.length === 0
+              }
+              title={
+                isOffline
+                  ? OFFLINE_ACTION_TOOLTIP
+                  : `Copiar para ${mobileDstLabel}`
+              }
+              onClick={() =>
+                void enqueueQuickTransfer(
+                  'copy',
+                  activeMobileSrcRemote,
+                  activeMobileSrcPath,
+                  activeMobileDstRemote,
+                  activeMobileDstPath,
+                  activeMobileSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
+                )
+              }
+            >
+              <Copy className="h-3.5 w-3.5" />
+              Copiar{activeMobileSelected.length > 0 ? ` (${activeMobileSelected.length})` : ''} →
+            </Button>
+
+            <Button
+              size="xs"
+              variant="outline"
+              className="whitespace-nowrap"
+              disabled={
+                isOffline ||
+                !activeMobileSrcRemote ||
+                !activeMobileDstRemote ||
+                activeMobileSelected.length === 0
+              }
+              title={
+                isOffline
+                  ? OFFLINE_ACTION_TOOLTIP
+                  : `Mover para ${mobileDstLabel}`
+              }
+              onClick={() =>
+                void enqueueQuickTransfer(
+                  'move',
+                  activeMobileSrcRemote,
+                  activeMobileSrcPath,
+                  activeMobileDstRemote,
+                  activeMobileDstPath,
+                  activeMobileSelected.map((i) => ({ path: i.path, name: i.name, isDir: i.isDir }))
+                )
+              }
+            >
+              <MoveRight className="h-3.5 w-3.5" />
+              Mover →
+            </Button>
+          </div>
+
+          {/* Speed Profile Segmented Switch */}
+          <div className="flex items-center gap-2">
+            <span className="hidden items-center gap-1 font-mono text-[10px] uppercase text-[var(--text-muted)] md:inline-flex">
+              <Zap className="h-3 w-3 text-[var(--signal-ok)]" />
+              Perfil:
+            </span>
+            <div className="flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px]">
+              {(
+                [
+                  { id: 'safe', label: 'Seguro 4x', short: '4x' },
+                  { id: 'balanced', label: 'Padrão 8x', short: '8x' },
+                  { id: 'turbo', label: 'Turbo 16x', short: '16x' },
+                ] as Array<{ id: SpeedMode; label: string; short: string }>
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSpeedMode(opt.id)}
+                  className={cn(
+                    'rounded px-2 py-1 font-mono transition-colors cursor-pointer',
+                    speedMode === opt.id
+                      ? 'bg-[var(--accent-ink)] text-[var(--accent-ink-fg)] font-semibold'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  )}
+                >
+                  <span className="hidden sm:inline">{opt.label}</span>
+                  <span className="sm:hidden">{opt.short}</span>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </div>
 
       {/* Side-by-side Dual Panes (desktop) / Tabbed full-height pane (mobile) */}
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-2">
-        <div className={cn('min-h-0 h-full', mobilePane !== 'left' && 'hidden lg:block')}>
+        <div className={cn('h-full min-h-0', mobilePane !== 'left' && 'hidden lg:block')}>
           <FilePane
             paneId="dual-left"
             compact
@@ -392,7 +484,7 @@ export function TransferPage({
           />
         </div>
 
-        <div className={cn('min-h-0 h-full', mobilePane !== 'right' && 'hidden lg:block')}>
+        <div className={cn('h-full min-h-0', mobilePane !== 'right' && 'hidden lg:block')}>
           <FilePane
             paneId="dual-right"
             compact
@@ -421,7 +513,12 @@ export function TransferPage({
             : undefined
         }
         footer={
-          <Button variant="ghost" size="sm" onClick={() => setPendingDrop(null)} disabled={dropping}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setPendingDrop(null)}
+            disabled={dropping}
+          >
             Cancelar
           </Button>
         }
@@ -437,6 +534,8 @@ export function TransferPage({
               <Button
                 size="sm"
                 loading={dropping}
+                disabled={isOffline}
+                title={isOffline ? OFFLINE_ACTION_TOOLTIP : undefined}
                 onClick={() =>
                   void enqueueQuickTransfer(
                     'copy',
@@ -455,6 +554,8 @@ export function TransferPage({
                 size="sm"
                 variant="outline"
                 loading={dropping}
+                disabled={isOffline}
+                title={isOffline ? OFFLINE_ACTION_TOOLTIP : undefined}
                 onClick={() =>
                   void enqueueQuickTransfer(
                     'move',

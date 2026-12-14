@@ -15,17 +15,17 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         ref={ref}
         disabled={disabled || loading}
         className={cn(
-          'inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 disabled:pointer-events-none disabled:opacity-45 cursor-pointer select-none',
+          'inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer select-none',
           variant === 'primary' &&
-            'bg-[var(--accent-ink)] text-[var(--accent-ink-fg)] hover:bg-[var(--accent-ink-hover)] active:scale-[0.99]',
+            'bg-[var(--accent-ink)] text-[var(--accent-ink-fg)] enabled:hover:bg-[var(--accent-ink-hover)] enabled:active:scale-[0.99]',
           variant === 'secondary' &&
-            'bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)]',
+            'bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-subtle)] enabled:hover:bg-[var(--bg-hover)] enabled:hover:border-[var(--border-strong)]',
           variant === 'outline' &&
-            'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)]',
+            'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] enabled:hover:bg-[var(--bg-hover)] enabled:hover:border-[var(--border-strong)]',
           variant === 'ghost' &&
-            'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
+            'text-[var(--text-secondary)] enabled:hover:bg-[var(--bg-hover)] enabled:hover:text-[var(--text-primary)]',
           variant === 'danger' &&
-            'bg-red-600 text-white hover:bg-red-700 active:bg-red-800',
+            'bg-red-600 text-white enabled:hover:bg-red-700 enabled:active:bg-red-800',
           size === 'xs' && 'h-7 px-2.5 text-xs',
           size === 'sm' && 'h-8 px-3 text-xs',
           size === 'md' && 'h-9 px-3.5 text-[13px]',

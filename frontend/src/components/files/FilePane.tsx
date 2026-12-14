@@ -27,12 +27,16 @@ import {
   Home,
   Cloud,
   MoreVertical,
+  WifiOff,
   X,
 } from 'lucide-react';
-import { api } from '../../lib/api';
+import { api, isNetworkFailure } from '../../lib/api';
+import { OFFLINE_ACTION_TOOLTIP } from '../../lib/networkMonitor';
+import { getCachedListing } from '../../lib/offlineCache';
 import type { FileItem, RemoteInfo, TransferItemRef } from '../../types';
 import { useI18n } from '../../i18n';
 import { useToast } from '../../contexts/ToastContext';
+import { useNetwork } from '../../contexts/NetworkContext';
 import {
   buildContentUrl,
   cn,
@@ -63,7 +67,11 @@ interface FilePaneProps {
   onSelectionChange: (items: FileItem[]) => void;
   compact?: boolean;
   refreshSignal?: number;
-  onDropFromOtherPane?: (payload: CrossPaneDragPayload, dstRemote: string, dstPath: string) => void;
+  onDropFromOtherPane?: (
+    payload: CrossPaneDragPayload,
+    dstRemote: string,
+    dstPath: string
+  ) => void;
   onRequestTransfer?: (mode: 'copy' | 'move', items: FileItem[]) => void;
 }
 
@@ -107,10 +115,13 @@ export function FilePane({
 }: FilePaneProps) {
   const { t, language } = useI18n();
   const { toast } = useToast();
+  const { isOffline, reconnectTick } = useNetwork();
   const isMobileTouch = useIsMobileTouch();
 
   const [items, setItems] = useState<FileItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [revalidating, setRevalidating] = useState(false);
+  const [hasCachedSnapshot, setHasCachedSnapshot] = useState(false);
   const [error, setError] = useState('');
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
   const [sortField, setSortField] = useState<SortField>('name');
@@ -142,34 +153,110 @@ export function FilePane({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const requestIdRef = useRef(0);
+  const prevLocationRef = useRef('');
+  const selectedRef = useRef<FileItem[]>(selectedItems);
+  selectedRef.current = selectedItems;
 
-  const selectedPaths = useMemo(() => new Set(selectedItems.map((i) => i.path)), [selectedItems]);
+  const selectedPaths = useMemo(
+    () => new Set(selectedItems.map((i) => i.path)),
+    [selectedItems]
+  );
 
   const loadFiles = useCallback(async () => {
-    if (!remote) {
-      setItems([]);
-      return;
-    }
-    setLoading(true);
-    setError('');
-    setSearchResults(null);
-    setIsRecursiveSearch(false);
-    try {
-      const res = await api.listFiles(remote, path);
-      setItems(res.items);
+    const reqId = ++requestIdRef.current;
+    const locationKey = `${remote}::/${path}`;
+    const locationChanged = prevLocationRef.current !== locationKey;
+    prevLocationRef.current = locationKey;
+
+    if (locationChanged) {
       onSelectionChange([]);
       setLastClickedIdx(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao listar arquivos.');
+      setSearchResults(null);
+      setIsRecursiveSearch(false);
+    }
+
+    if (!remote) {
       setItems([]);
-    } finally {
+      setHasCachedSnapshot(false);
       setLoading(false);
+      setRevalidating(false);
+      setError('');
+      return;
+    }
+
+    setError('');
+
+    // 1. Read IndexedDB cache first (stale-while-revalidate)
+    const cached = await getCachedListing(remote, path);
+    if (reqId !== requestIdRef.current) return;
+
+    if (cached) {
+      setItems(cached.items);
+      setHasCachedSnapshot(true);
+      setLoading(false);
+    } else if (locationChanged) {
+      setItems([]);
+      setHasCachedSnapshot(false);
+    }
+
+    // 2. If offline, serve exclusively from IndexedDB without failing
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setLoading(false);
+      setRevalidating(false);
+      return;
+    }
+
+    // 3. Revalidate in background (or foreground if cold cache)
+    if (cached) {
+      setRevalidating(true);
+    } else {
+      setLoading(true);
+    }
+
+    try {
+      const res = await api.listFiles(remote, path);
+      if (reqId !== requestIdRef.current) return;
+      setItems(res.items);
+      setHasCachedSnapshot(true);
+      setError('');
+
+      // Keep valid current selections intact after background revalidation
+      if (!locationChanged && selectedRef.current.length > 0) {
+        const freshByPath = new Map(res.items.map((item) => [item.path, item]));
+        const preserved = selectedRef.current
+          .map((sel) => freshByPath.get(sel.path))
+          .filter((item): item is FileItem => Boolean(item));
+        if (preserved.length !== selectedRef.current.length) {
+          onSelectionChange(preserved);
+        }
+      }
+    } catch (err) {
+      if (reqId !== requestIdRef.current) return;
+      if (isNetworkFailure(err)) {
+        // Network dropped: preserve cached items if available instead of showing an error screen
+        if (!cached) {
+          setItems([]);
+          setHasCachedSnapshot(false);
+        }
+      } else {
+        setError(err instanceof Error ? err.message : 'Erro ao listar arquivos.');
+        if (!cached) {
+          setItems([]);
+          setHasCachedSnapshot(false);
+        }
+      }
+    } finally {
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+        setRevalidating(false);
+      }
     }
   }, [remote, path, onSelectionChange]);
 
   useEffect(() => {
     void loadFiles();
-  }, [loadFiles, refreshSignal]);
+  }, [loadFiles, refreshSignal, reconnectTick]);
 
   // Close context menu on global click
   useEffect(() => {
@@ -185,6 +272,7 @@ export function FilePane({
 
   const handleRecursiveSearch = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isOffline) return;
     if (!remote || !filterText.trim()) {
       setSearchResults(null);
       setIsRecursiveSearch(false);
@@ -214,7 +302,8 @@ export function FilePane({
       let cmp = 0;
       if (sortField === 'name') cmp = a.name.localeCompare(b.name, undefined, { numeric: true });
       else if (sortField === 'size') cmp = a.size - b.size;
-      else if (sortField === 'modTime') cmp = (Date.parse(a.modTime) || 0) - (Date.parse(b.modTime) || 0);
+      else if (sortField === 'modTime')
+        cmp = (Date.parse(a.modTime) || 0) - (Date.parse(b.modTime) || 0);
       else if (sortField === 'type') cmp = a.mimeType.localeCompare(b.mimeType);
       return sortDir === 'asc' ? cmp : -cmp;
     });
@@ -234,6 +323,12 @@ export function FilePane({
       setFilterText('');
       setSearchResults(null);
       onPathChange(item.path);
+    } else if (isOffline) {
+      toast({
+        title: OFFLINE_ACTION_TOOLTIP,
+        description: 'Apenas a navegação pelas pastas salvas em cache está disponível offline.',
+        variant: 'warning',
+      });
     } else {
       setPreviewFile(item);
     }
@@ -241,14 +336,10 @@ export function FilePane({
 
   const handleRowClick = (item: FileItem, idx: number, e: React.MouseEvent) => {
     if (isMobileTouch) {
-      // On touch/mobile: 1 tap opens folders immediately (no awkward double-tap).
-      // Use the generous left checkbox to select folders or multi-select items.
       if (item.isDir) {
         handleOpenItem(item);
         return;
       }
-      // For files on mobile: if already selecting or in Dual-Pane transfer mode, toggle selection;
-      // otherwise in Explorer open preview directly.
       if (compact || selectedItems.length > 0) {
         if (selectedPaths.has(item.path)) {
           onSelectionChange(selectedItems.filter((i) => i.path !== item.path));
@@ -302,6 +393,10 @@ export function FilePane({
   };
 
   const handleUploadFiles = async (fileList: FileList | File[]) => {
+    if (isOffline) {
+      toast({ title: OFFLINE_ACTION_TOOLTIP, variant: 'warning' });
+      return;
+    }
     const files = Array.from(fileList);
     if (!remote || files.length === 0) return;
     setUploadProgress(0);
@@ -322,7 +417,7 @@ export function FilePane({
 
   const handleMkdir = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!remote || !newFolderName.trim()) return;
+    if (isOffline || !remote || !newFolderName.trim()) return;
     setBusyAction(true);
     try {
       const target = joinRemotePath(path, newFolderName.trim());
@@ -332,7 +427,10 @@ export function FilePane({
       setMkdirOpen(false);
       await loadFiles();
     } catch (err) {
-      toast({ title: err instanceof Error ? err.message : 'Erro ao criar pasta.', variant: 'error' });
+      toast({
+        title: err instanceof Error ? err.message : 'Erro ao criar pasta.',
+        variant: 'error',
+      });
     } finally {
       setBusyAction(false);
     }
@@ -340,7 +438,7 @@ export function FilePane({
 
   const handleRename = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!remote || !renameTarget || !renameValue.trim()) return;
+    if (isOffline || !remote || !renameTarget || !renameValue.trim()) return;
     setBusyAction(true);
     try {
       await api.renameFile(remote, renameTarget.path, renameValue.trim(), renameTarget.isDir);
@@ -355,7 +453,7 @@ export function FilePane({
   };
 
   const handleDeleteSelected = async () => {
-    if (!remote || selectedItems.length === 0) return;
+    if (isOffline || !remote || selectedItems.length === 0) return;
     setBusyAction(true);
     try {
       await api.deleteFiles(
@@ -363,6 +461,7 @@ export function FilePane({
         selectedItems.map((i) => ({ path: i.path, isDir: i.isDir }))
       );
       toast({ title: `${selectedItems.length} item(ns) excluído(s).`, variant: 'success' });
+      onSelectionChange([]);
       setDeleteConfirmOpen(false);
       await loadFiles();
     } catch (err) {
@@ -374,7 +473,11 @@ export function FilePane({
 
   // Keyboard shortcuts when pane has focus
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement ||
+      e.target instanceof HTMLSelectElement
+    ) {
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
@@ -383,10 +486,10 @@ export function FilePane({
     } else if (e.key === 'Escape') {
       onSelectionChange([]);
       setContextMenu(null);
-    } else if (e.key === 'Delete' && selectedItems.length > 0) {
+    } else if (e.key === 'Delete' && selectedItems.length > 0 && !isOffline) {
       e.preventDefault();
       setDeleteConfirmOpen(true);
-    } else if (e.key === 'F2' && selectedItems.length === 1) {
+    } else if (e.key === 'F2' && selectedItems.length === 1 && !isOffline) {
       e.preventDefault();
       setRenameTarget(selectedItems[0]);
       setRenameValue(selectedItems[0].name);
@@ -401,6 +504,10 @@ export function FilePane({
 
   // Drag & drop (both OS upload and cross-pane cloud transfer)
   const handleItemDragStart = (e: React.DragEvent, item: FileItem) => {
+    if (isOffline) {
+      e.preventDefault();
+      return;
+    }
     const dragItems = selectedPaths.has(item.path) ? selectedItems : [item];
     const payload: CrossPaneDragPayload = {
       sourcePaneId: paneId,
@@ -413,6 +520,7 @@ export function FilePane({
   };
 
   const handleDragOver = (e: React.DragEvent) => {
+    if (isOffline) return;
     e.preventDefault();
     if (e.dataTransfer.types.includes('application/x-cloudbridge-items')) {
       setIsDragOver('pane');
@@ -426,6 +534,10 @@ export function FilePane({
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragOver('none');
+    if (isOffline) {
+      toast({ title: OFFLINE_ACTION_TOOLTIP, variant: 'warning' });
+      return;
+    }
 
     const rawCross = e.dataTransfer.getData('application/x-cloudbridge-items');
     if (rawCross && onDropFromOtherPane && remote) {
@@ -495,7 +607,7 @@ export function FilePane({
 
       {/* Top header */}
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
-        <div className="flex min-w-[160px] flex-1 items-center gap-2">
+        <div className="flex min-w-[150px] flex-1 items-center gap-2">
           <Cloud className="h-4 w-4 shrink-0 text-[var(--signal-ok)]" />
           <Select
             value={remote}
@@ -518,8 +630,8 @@ export function FilePane({
           <Button
             variant="ghost"
             size="icon"
-            title={t.common.upload}
-            disabled={!remote}
+            title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.common.upload}
+            disabled={!remote || isOffline}
             onClick={() => fileInputRef.current?.click()}
           >
             <Upload className="h-3.5 w-3.5" />
@@ -534,8 +646,8 @@ export function FilePane({
           <Button
             variant="ghost"
             size="icon"
-            title={t.common.newFolder}
-            disabled={!remote}
+            title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.common.newFolder}
+            disabled={!remote || isOffline}
             onClick={() => setMkdirOpen(true)}
           >
             <FolderPlus className="h-3.5 w-3.5" />
@@ -543,11 +655,13 @@ export function FilePane({
           <Button
             variant="ghost"
             size="icon"
-            title={t.common.refresh}
-            disabled={!remote || loading}
+            title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.common.refresh}
+            disabled={!remote || loading || revalidating || isOffline}
             onClick={() => void loadFiles()}
           >
-            <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
+            <RefreshCw
+              className={cn('h-3.5 w-3.5', (loading || revalidating) && 'animate-spin')}
+            />
           </Button>
           <div className="mx-1 h-4 w-px bg-[var(--border-subtle)]" />
           <Button
@@ -607,6 +721,13 @@ export function FilePane({
               </React.Fragment>
             );
           })}
+
+          {revalidating && (
+            <span className="ml-1.5 inline-flex shrink-0 items-center gap-1 rounded bg-[var(--bg-hover)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+              <Loader2 className="h-2.5 w-2.5 animate-spin" />
+              atualizando…
+            </span>
+          )}
         </div>
 
         <form onSubmit={handleRecursiveSearch} className="flex items-center gap-1">
@@ -626,7 +747,13 @@ export function FilePane({
             />
           </div>
           {filterText.trim() && (
-            <Button type="submit" size="xs" variant="secondary" title={t.explorer.recursiveSearch}>
+            <Button
+              type="submit"
+              size="xs"
+              variant="secondary"
+              disabled={isOffline}
+              title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.explorer.recursiveSearch}
+            >
               Subpastas
             </Button>
           )}
@@ -651,17 +778,35 @@ export function FilePane({
             <Cloud className="mb-2 h-8 w-8 opacity-40" />
             Selecione uma nuvem acima para explorar seus arquivos.
           </div>
-        ) : loading ? (
+        ) : loading && !hasCachedSnapshot ? (
           <div className="flex h-full items-center justify-center gap-2 p-8 text-xs text-[var(--text-muted)]">
             <Loader2 className="h-4 w-4 animate-spin" />
             {t.common.loading}
           </div>
-        ) : error ? (
+        ) : error && !hasCachedSnapshot ? (
           <div className="p-6 text-center text-xs text-[var(--signal-danger)]">
             <p>{error}</p>
             <Button size="xs" variant="outline" className="mt-3" onClick={() => void loadFiles()}>
               Tentar novamente
             </Button>
+          </div>
+        ) : isOffline && !hasCachedSnapshot ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-xs text-[var(--text-muted)]">
+            <WifiOff className="mb-1 h-7 w-7 opacity-50" />
+            <p className="font-medium text-[var(--text-secondary)]">
+              Esta pasta ainda não foi salva no cache offline.
+            </p>
+            {path && (
+              <Button
+                size="xs"
+                variant="outline"
+                className="mt-1"
+                onClick={() => onPathChange(getParentPath(path))}
+              >
+                <ArrowUp className="h-3 w-3" />
+                Voltar para pasta anterior
+              </Button>
+            )}
           </div>
         ) : displayedItems.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center p-8 text-center text-xs text-[var(--text-muted)]">
@@ -721,7 +866,7 @@ export function FilePane({
                 return (
                   <tr
                     key={item.path}
-                    draggable={!isMobileTouch}
+                    draggable={!isMobileTouch && !isOffline}
                     onDragStart={(e) => handleItemDragStart(e, item)}
                     onClick={(e) => handleRowClick(item, idx, e)}
                     onDoubleClick={() => {
@@ -797,7 +942,7 @@ export function FilePane({
               return (
                 <div
                   key={item.path}
-                  draggable={!isMobileTouch}
+                  draggable={!isMobileTouch && !isOffline}
                   onDragStart={(e) => handleItemDragStart(e, item)}
                   onClick={(e) => handleRowClick(item, idx, e)}
                   onDoubleClick={() => {
@@ -868,17 +1013,39 @@ export function FilePane({
           <div className="flex items-center gap-1 overflow-x-auto">
             {selectedItems.length === 1 && !selectedItems[0].isDir && (
               <>
-                <Button size="xs" variant="ghost" onClick={() => setPreviewFile(selectedItems[0])}>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={isOffline}
+                  title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.common.preview}
+                  onClick={() => setPreviewFile(selectedItems[0])}
+                >
                   <Eye className="h-3.5 w-3.5" />
                   <span className={compact ? 'hidden' : 'hidden sm:inline'}>{t.common.preview}</span>
                 </Button>
-                <a
-                  href={buildContentUrl(remote, selectedItems[0].path, true)}
-                  className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span className={compact ? 'hidden' : 'hidden sm:inline'}>{t.common.download}</span>
-                </a>
+                {isOffline ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled
+                    title={OFFLINE_ACTION_TOOLTIP}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span className={compact ? 'hidden' : 'hidden sm:inline'}>
+                      {t.common.download}
+                    </span>
+                  </Button>
+                ) : (
+                  <a
+                    href={buildContentUrl(remote, selectedItems[0].path, true)}
+                    className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span className={compact ? 'hidden' : 'hidden sm:inline'}>
+                      {t.common.download}
+                    </span>
+                  </a>
+                )}
               </>
             )}
             {selectedItems.length === 1 && (
@@ -886,6 +1053,8 @@ export function FilePane({
                 <Button
                   size="xs"
                   variant="ghost"
+                  disabled={isOffline}
+                  title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.common.rename}
                   onClick={() => {
                     setRenameTarget(selectedItems[0]);
                     setRenameValue(selectedItems[0].name);
@@ -897,20 +1066,36 @@ export function FilePane({
                 <Button
                   size="xs"
                   variant="ghost"
+                  disabled={isOffline}
+                  title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.common.publicLink}
                   onClick={() => setPublicLinkTarget(selectedItems[0])}
                 >
                   <Link2 className="h-3.5 w-3.5" />
-                  <span className={compact ? 'hidden' : 'hidden sm:inline'}>{t.common.publicLink}</span>
+                  <span className={compact ? 'hidden' : 'hidden sm:inline'}>
+                    {t.common.publicLink}
+                  </span>
                 </Button>
               </>
             )}
             {onRequestTransfer && (
               <>
-                <Button size="xs" variant="ghost" onClick={() => onRequestTransfer('copy', selectedItems)}>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={isOffline}
+                  title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.common.copy}
+                  onClick={() => onRequestTransfer('copy', selectedItems)}
+                >
                   <Copy className="h-3.5 w-3.5" />
                   <span>{t.common.copy}</span>
                 </Button>
-                <Button size="xs" variant="ghost" onClick={() => onRequestTransfer('move', selectedItems)}>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={isOffline}
+                  title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.common.move}
+                  onClick={() => onRequestTransfer('move', selectedItems)}
+                >
                   <MoveRight className="h-3.5 w-3.5" />
                   <span>{t.common.move}</span>
                 </Button>
@@ -919,7 +1104,9 @@ export function FilePane({
             <Button
               size="xs"
               variant="ghost"
-              className="text-[var(--signal-danger)] hover:bg-[var(--signal-danger-bg)]"
+              disabled={isOffline}
+              title={isOffline ? OFFLINE_ACTION_TOOLTIP : t.common.delete}
+              className="text-[var(--signal-danger)] enabled:hover:bg-[var(--signal-danger-bg)]"
               onClick={() => setDeleteConfirmOpen(true)}
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -931,7 +1118,12 @@ export function FilePane({
 
       {/* Footer status */}
       <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 px-3 py-1.5 font-mono text-[10px] text-[var(--text-muted)]">
-        <span>{displayedItems.length} item(ns)</span>
+        <span className="flex items-center gap-2">
+          <span>{displayedItems.length} item(ns)</span>
+          {isOffline && hasCachedSnapshot && (
+            <span className="text-[var(--signal-warn)]">• cache offline</span>
+          )}
+        </span>
         {isMobileTouch ? (
           <span className="truncate">Toque para abrir • Caixa p/ selecionar</span>
         ) : (
@@ -948,35 +1140,50 @@ export function FilePane({
         >
           <button
             type="button"
+            disabled={!contextMenu.item.isDir && isOffline}
+            title={!contextMenu.item.isDir && isOffline ? OFFLINE_ACTION_TOOLTIP : undefined}
             onClick={() => {
               handleOpenItem(contextMenu.item);
               setContextMenu(null);
             }}
-            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] enabled:hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
           >
             <Eye className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             {contextMenu.item.isDir ? 'Abrir pasta' : t.common.preview}
           </button>
 
-          {!contextMenu.item.isDir && (
-            <a
-              href={buildContentUrl(remote, contextMenu.item.path, true)}
-              onClick={() => setContextMenu(null)}
-              className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-            >
-              <Download className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-              {t.common.download}
-            </a>
-          )}
+          {!contextMenu.item.isDir &&
+            (isOffline ? (
+              <button
+                type="button"
+                disabled
+                title={OFFLINE_ACTION_TOOLTIP}
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Download className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                {t.common.download}
+              </button>
+            ) : (
+              <a
+                href={buildContentUrl(remote, contextMenu.item.path, true)}
+                onClick={() => setContextMenu(null)}
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                <Download className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                {t.common.download}
+              </a>
+            ))}
 
           <button
             type="button"
+            disabled={isOffline}
+            title={isOffline ? OFFLINE_ACTION_TOOLTIP : undefined}
             onClick={() => {
               setRenameTarget(contextMenu.item);
               setRenameValue(contextMenu.item.name);
               setContextMenu(null);
             }}
-            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] enabled:hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
           >
             <Pencil className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             {t.common.rename}
@@ -986,22 +1193,32 @@ export function FilePane({
             <>
               <button
                 type="button"
+                disabled={isOffline}
+                title={isOffline ? OFFLINE_ACTION_TOOLTIP : undefined}
                 onClick={() => {
-                  onRequestTransfer('copy', selectedItems.length ? selectedItems : [contextMenu.item]);
+                  onRequestTransfer(
+                    'copy',
+                    selectedItems.length ? selectedItems : [contextMenu.item]
+                  );
                   setContextMenu(null);
                 }}
-                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] enabled:hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
               >
                 <Copy className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                 Copiar para nuvem...
               </button>
               <button
                 type="button"
+                disabled={isOffline}
+                title={isOffline ? OFFLINE_ACTION_TOOLTIP : undefined}
                 onClick={() => {
-                  onRequestTransfer('move', selectedItems.length ? selectedItems : [contextMenu.item]);
+                  onRequestTransfer(
+                    'move',
+                    selectedItems.length ? selectedItems : [contextMenu.item]
+                  );
                   setContextMenu(null);
                 }}
-                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] enabled:hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
               >
                 <MoveRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                 Mover para nuvem...
@@ -1011,11 +1228,13 @@ export function FilePane({
 
           <button
             type="button"
+            disabled={isOffline}
+            title={isOffline ? OFFLINE_ACTION_TOOLTIP : undefined}
             onClick={() => {
               setPublicLinkTarget(contextMenu.item);
               setContextMenu(null);
             }}
-            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--text-primary)] enabled:hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
           >
             <Link2 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             {t.common.publicLink}
@@ -1025,11 +1244,13 @@ export function FilePane({
 
           <button
             type="button"
+            disabled={isOffline}
+            title={isOffline ? OFFLINE_ACTION_TOOLTIP : undefined}
             onClick={() => {
               setDeleteConfirmOpen(true);
               setContextMenu(null);
             }}
-            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--signal-danger)] hover:bg-[var(--signal-danger-bg)] cursor-pointer"
+            className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-[var(--signal-danger)] enabled:hover:bg-[var(--signal-danger-bg)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
           >
             <Trash2 className="h-3.5 w-3.5" />
             {t.common.delete}

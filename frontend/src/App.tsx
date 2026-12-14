@@ -3,9 +3,11 @@ import { Loader2 } from 'lucide-react';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { I18nProvider } from './i18n';
 import { ToastProvider } from './contexts/ToastContext';
+import { NetworkProvider } from './contexts/NetworkContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { EventsProvider } from './contexts/EventsContext';
 import { AppLayout, type NavTab } from './components/layout/AppLayout';
+import { PwaUpdatePrompt } from './components/pwa/PwaUpdatePrompt';
 import { LoginPage } from './pages/LoginPage';
 import { RemotesPage } from './pages/RemotesPage';
 import { ExplorerPage } from './pages/ExplorerPage';
@@ -15,7 +17,7 @@ import { SchedulesPage } from './pages/SchedulesPage';
 import { SettingsPage } from './pages/SettingsPage';
 
 function AuthenticatedApp() {
-  const { user, loading } = useAuth();
+  const { user, loading, offlineShell } = useAuth();
   const [activeTab, setActiveTab] = useState<NavTab>('remotes');
   const [explorerRemote, setExplorerRemote] = useState<string>('');
   const [transferInitial, setTransferInitial] = useState<{ remote: string; path: string }>({
@@ -34,7 +36,7 @@ function AuthenticatedApp() {
     );
   }
 
-  if (!user) {
+  if (!user && !offlineShell) {
     return <LoginPage />;
   }
 
@@ -89,11 +91,14 @@ export default function App() {
     <ThemeProvider>
       <I18nProvider>
         <ToastProvider>
-          <AuthProvider>
-            <EventsProvider>
-              <AuthenticatedApp />
-            </EventsProvider>
-          </AuthProvider>
+          <NetworkProvider>
+            <AuthProvider>
+              <EventsProvider>
+                <AuthenticatedApp />
+                <PwaUpdatePrompt />
+              </EventsProvider>
+            </AuthProvider>
+          </NetworkProvider>
         </ToastProvider>
       </I18nProvider>
     </ThemeProvider>

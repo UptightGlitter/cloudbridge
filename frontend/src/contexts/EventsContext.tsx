@@ -1,8 +1,18 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useAuth } from './AuthContext';
+import { useNetwork } from './NetworkContext';
 import { useToast } from './ToastContext';
 import { useI18n } from '../i18n';
 import { api } from '../lib/api';
+import { invalidateFolderCache } from '../lib/offlineCache';
 import type { TransferJob } from '../types';
 
 interface EventsContextValue {
@@ -30,7 +40,8 @@ const EventsContext = createContext<EventsContextValue>({
 const HISTORY_POINTS = 48;
 
 export function EventsProvider({ children }: { children: React.ReactNode }) {
-  const { user } = useAuth();
+  const { user, sessionVerified } = useAuth();
+  const { isOffline } = useNetwork();
   const { toast } = useToast();
   const { t } = useI18n();
   const [jobs, setJobs] = useState<TransferJob[]>([]);
@@ -52,18 +63,18 @@ export function EventsProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshJobs = useCallback(async () => {
-    if (!user) return;
+    if (!user || !sessionVerified || isOffline) return;
     try {
       const res = await api.listJobs('all');
       setJobs(res.jobs);
     } catch {
       // ignore
     }
-  }, [user]);
+  }, [user, sessionVerified, isOffline]);
 
   // Sample aggregate transfer speed every second for live telemetry sparkline
   useEffect(() => {
-    if (!user) return;
+    if (!user || !sessionVerified) return;
     const timer = setInterval(() => {
       const totalSpeed = jobsRef.current
         .filter((j) => j.status === 'running')
@@ -75,7 +86,7 @@ export function EventsProvider({ children }: { children: React.ReactNode }) {
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, [user]);
+  }, [user, sessionVerified]);
 
   useEffect(() => {
     if (!user) {
@@ -83,6 +94,11 @@ export function EventsProvider({ children }: { children: React.ReactNode }) {
       setConnected(false);
       setSpeedHistory(Array(HISTORY_POINTS).fill(0));
       setPeakSpeed(0);
+      return;
+    }
+
+    if (!sessionVerified || isOffline) {
+      setConnected(false);
       return;
     }
 
@@ -120,6 +136,14 @@ export function EventsProvider({ children }: { children: React.ReactNode }) {
       try {
         const job = JSON.parse((ev as MessageEvent).data) as TransferJob;
         upsertJob(job);
+        void invalidateFolderCache(
+          job.dstRemote,
+          job.dstPath,
+          job.mode === 'sync' || job.mode === 'mirror'
+        );
+        if (job.mode === 'move') {
+          void invalidateFolderCache(job.srcRemote, job.srcPath, true);
+        }
         toast({
           title: t.queue.jobCompletedToast,
           description: `${job.srcRemote}: → ${job.dstRemote}:`,
@@ -157,7 +181,15 @@ export function EventsProvider({ children }: { children: React.ReactNode }) {
       es.close();
       setConnected(false);
     };
-  }, [user, upsertJob, toast, t.queue.jobCompletedToast, t.queue.jobFailedToast]);
+  }, [
+    user,
+    sessionVerified,
+    isOffline,
+    upsertJob,
+    toast,
+    t.queue.jobCompletedToast,
+    t.queue.jobFailedToast,
+  ]);
 
   const { activeCount, runningCount, aggregateSpeed } = useMemo(() => {
     let active = 0;
